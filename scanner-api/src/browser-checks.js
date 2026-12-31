@@ -27,9 +27,10 @@
   // Settings (named constants instead of "magic numbers")
   // -------------------------------------------------------------------
 
-  // Stop after this many findings per check, so a huge page cannot
-  // produce thousands of near-identical results.
-  const MAX_FINDINGS_PER_CHECK = 100;
+  // Most errors, and most warnings, listed per check, so a huge page cannot
+  // produce thousands of near-identical results. They are counted separately:
+  // many "to review" items must never push out real errors.
+  const MAX_FINDINGS_PER_TYPE = 500;
 
   // Longest HTML snippet we send back for one element (characters).
   const MAX_SNIPPET_LENGTH = 250;
@@ -278,11 +279,19 @@
     return (text || '').replace(/\s+/g, ' ').trim().toLowerCase();
   }
 
-  // Saves one finding, unless this check has already hit its limit.
-  // "counter" is an object owned by each check: { count: number }.
+  // How many findings the running check left out because of the limit.
+  // Reset before each check (see "Run every check" at the end of this file).
+  let leftOut = { error: 0, warning: 0 };
+
+  // Saves one finding, unless this check has already hit its limit for that
+  // type. Findings over the limit are still counted, so the report can say so.
+  // "counter" is an object owned by each check: { error: number, warning: number }.
   function addFinding(counter, finding) {
-    if (counter.count >= MAX_FINDINGS_PER_CHECK) return; // limit reached
-    counter.count++;
+    if (counter[finding.type] >= MAX_FINDINGS_PER_TYPE) {
+      leftOut[finding.type]++;
+      return;
+    }
+    counter[finding.type]++;
     findings.push({
       ruleId: finding.ruleId,
       relatedRuleIds: finding.relatedRuleIds || [],
@@ -606,7 +615,7 @@
   // Check 1 — 1.1.1 Non-text Content: images need text alternatives.
   // -------------------------------------------------------------------
   function checkImageAlternatives() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     // <img> elements.
     for (const image of document.querySelectorAll('img')) {
@@ -678,7 +687,7 @@
   // Check 2 — 1.3.1 / 3.3.2 / 4.1.2: form fields need labels.
   // -------------------------------------------------------------------
   function checkFormLabels() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
     const fields = document.querySelectorAll('input, select, textarea, [role="textbox"], [role="combobox"], [role="searchbox"]');
 
     for (const field of fields) {
@@ -708,7 +717,7 @@
   // Check 3 — 1.4.3 Contrast (Minimum): text must be readable.
   // -------------------------------------------------------------------
   function checkTextContrast() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
     const checkedElements = new Set(); // check each element only once
 
     // Walk through every piece of text on the page.
@@ -772,7 +781,7 @@
   // Check 4 — 1.4.4 Resize Text: the page must not block zooming.
   // -------------------------------------------------------------------
   function checkViewportZoom() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     for (const viewportTag of document.querySelectorAll('meta[name="viewport" i]')) {
       // Turn "width=device-width, user-scalable=no" into { 'user-scalable': 'no', ... }.
@@ -805,7 +814,7 @@
   // Check 5 — 2.4.2 Page Titled: the page needs a useful <title>.
   // -------------------------------------------------------------------
   function checkPageTitle() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
     const title = normaliseText(document.title);
     const titleElement = document.querySelector('title');
 
@@ -826,7 +835,7 @@
   // Check 6 — 2.4.4 Link Purpose: links need meaningful text.
   // -------------------------------------------------------------------
   function checkLinkText() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     for (const link of document.querySelectorAll('a[href], [role="link"]')) {
       if (isHiddenFromScreenReaders(link)) continue;
@@ -868,7 +877,7 @@
   }
 
   function checkFocusVisible() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     // Turn off animations for a moment: otherwise the "focused" style
     // might still be at the start of a fade-in when we measure it.
@@ -955,7 +964,7 @@
   // Check 8 — 2.5.8 Target Size (Minimum): click targets ≥ 24×24 px.
   // -------------------------------------------------------------------
   function checkTargetSize() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     // Collect every visible target together with its position on screen.
     const targets = Array.from(document.querySelectorAll(INTERACTIVE_SELECTOR))
@@ -1021,7 +1030,7 @@
   // visible text, so voice-control users can say what they see.
   // -------------------------------------------------------------------
   function checkLabelInName() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     for (const element of document.querySelectorAll('[aria-label], [aria-labelledby]')) {
       if (!element.matches(INTERACTIVE_SELECTOR)) continue;   // only controls matter here
@@ -1056,7 +1065,7 @@
   // Check 10 — 3.1.1 Language of Page: <html lang> must be valid.
   // -------------------------------------------------------------------
   function checkPageLanguage() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
     const html = document.documentElement;
     const lang = (html.getAttribute('lang') || '').trim();
 
@@ -1078,7 +1087,7 @@
   // a correct autocomplete value so browsers can fill them in.
   // -------------------------------------------------------------------
   function checkAutocomplete() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     for (const field of document.querySelectorAll('input, select, textarea')) {
       if (field.tagName === 'INPUT' && NON_TEXT_INPUT_TYPES.has(field.type)) continue;
@@ -1127,7 +1136,7 @@
   // sensible outline (one main heading, no skipped levels, not empty).
   // -------------------------------------------------------------------
   function checkHeadingStructure() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
     const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]'))
       .filter(heading => !isHiddenFromScreenReaders(heading));
 
@@ -1182,7 +1191,7 @@
   // control must have a name.
   // -------------------------------------------------------------------
   function checkAriaUsage() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     for (const element of document.querySelectorAll('*')) {
       // A) Unknown role values (typos like role="buton").
@@ -1270,7 +1279,7 @@
   // We send a fake "paste" event and see whether the page cancels it.
   // -------------------------------------------------------------------
   function checkPasteBlocking() {
-    const counter = { count: 0 };
+    const counter = { error: 0, warning: 0 };
 
     // Password fields, plus user-name / one-time-code fields of login forms.
     const loginFields = new Set(document.querySelectorAll(
@@ -1338,8 +1347,18 @@
     checks.push(checks.splice(focusCheckIndex, 1)[0]);
   }
 
+  // Adds a note when a check found more than the report can list.
+  function noteLeftOutFindings(label) {
+    const parts = [];
+    if (leftOut.error > 0) parts.push(leftOut.error + ' more errors');
+    if (leftOut.warning > 0) parts.push(leftOut.warning + ' more to review');
+    if (parts.length === 0) return;
+    checkNotes.push(label + ': only the first ' + MAX_FINDINGS_PER_TYPE + ' of each type are listed. Not listed: ' + parts.join(' and ') + '.');
+  }
+
   const checksRun = [];
   for (const [label, checkFunction] of checks) {
+    leftOut = { error: 0, warning: 0 };
     try {
       checkFunction();
       checksRun.push({ label, status: 'done' });
@@ -1347,6 +1366,7 @@
       // Report the crash instead of failing the whole scan.
       checksRun.push({ label, status: 'failed', error: String(error && error.message || error) });
     }
+    noteLeftOutFindings(label);
   }
 
   // This object is what page.evaluate() hands back to Node.

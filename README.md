@@ -187,6 +187,7 @@ scan-results/
         review.md         verdicts from false-alarm-checker
         fixes.json        fixes from fix-advisor
         fix-report.html   report with before and after pictures
+        fix-report.pdf    the same report as a PDF (both end with the entire page before and after)
   _index/                 finds the folder of a scan number (do not edit)
   _crawls/                whole-site scans: one summary file per crawl
   _flows/                 user flow results (and a picture when a step failed)
@@ -204,7 +205,19 @@ For example: *Use the false-alarm-checker agent on scan 102*.
 | Agent | What it does | Uses |
 |---|---|---|
 | `false-alarm-checker` | Decides which scan findings are real | `scanner-api/src/inspect.js` |
-| `fix-advisor` | Tests fixes for real findings and writes `fix-report.html` with pictures | `scanner-api/src/fix-report.js` |
+| `fix-advisor` | Tests fixes for real findings and writes the client report, `fix-report.html` and `fix-report.pdf`, with pictures | `scanner-api/src/fix-report.js` |
+
+### Levels in the client report
+
+The report counts the confirmed problems and gives each a level, with fixed rules (`getSeverity` in `scanner-api/src/report-page.js`):
+
+| Level | Colour | Examples |
+|---|---|---|
+| Major | Red | A button or link without a name, an image without alt text, text contrast under 3:1 |
+| Medium | Yellow | Text contrast from 3:1, targets that are too small |
+| Minor | White | Contrast that almost passes (85% of the needed value), heading order, missing autocomplete |
+
+The levels are our own advice on what to fix first. WCAG has no such levels.
 
 ## What version 1 checks
 
@@ -224,6 +237,8 @@ For example: *Use the false-alarm-checker agent on scan 102*.
 | 3.1.1 | Missing or invalid `<html lang>` |
 | 3.3.8 | Paste blocked on login fields |
 | 4.1.2 | Invalid roles / aria-* attributes, broken aria references, aria-hidden on focusable elements, unnamed buttons, custom widgets without state |
+
+Each check lists at most 500 errors and 500 items to review. If a page has more, a note in the report says how many were left out.
 
 **Errors** are definite failures. **To review** items need a person to confirm them.
 An automated scan finds only part of WCAG problems. Manual testing is still needed.

@@ -1,7 +1,8 @@
 // =====================================================================
 // fix-report.js
 // ---------------------------------------------------------------------
-// Tries out suggested fixes and writes a report page with pictures.
+// Tries out suggested fixes and writes the client report with pictures
+// (its layout, levels and counts are in report-page.js).
 //
 // It opens the page of a saved scan in a hidden browser, applies each fix to
 // that temporary copy, runs the checks again to see if the problem is gone,
@@ -10,7 +11,7 @@
 //   node src/fix-report.js 102      tries the fixes for scan 102
 //
 // The fixes are read from fixes.json in the folder of that scan, and
-// fix-report.html is written next to it. fixes.json is a JSON list. Each fix looks like this:
+// fix-report.html is written next to it, with the same report as fix-report.pdf. fixes.json is a JSON list. Each fix looks like this:
 //   {
 //     "id": 3,                          finding id from the scan
 //     "sameAs": [4, 5],                 other findings with the same fix (optional)
@@ -19,6 +20,8 @@
 //     "fixedHtml": "<button>…</button>",  replacement for the whole element    } one or more
 //     "css": ".note { color: #333 }",     style rules to add                   }
 //     "check": "..."                    what a person should confirm (optional)
+//     "measured": { "3": [2.5, 4.5] }   contrast measured by hand, and the value needed, per finding id:
+//                                       only for text the scanner could not measure (optional)
 //   }
 // =====================================================================
 const fs = require('fs');
@@ -28,15 +31,31 @@ const {
 } = require('./scanner');
 const { FOCUS_SETTLE_MS, getPictureArea, readVisibleBox } = require('./inspect');
 const { loadScan } = require('./scan-store');
+const { printHtmlToPdf } = require('./pdf-report');
+const { renderReportPage } = require('./report-page');
 
 // Most fixes tried in one report, so it stays quick and readable.
-const MAX_FIXES = 12;
-
-// Longest piece of HTML shown in the report.
-const MAX_HTML_SHOWN = 700;
+const MAX_FIXES = 20;
 
 // The focus rule: its pictures must be taken while the element has focus.
 const FOCUS_RULE_ID = '2.4.7';
+
+// Whole-page pictures are cut into strips of this height, so each strip
+// fits on one A4 page of the PDF and stays readable.
+const PAGE_STRIP_HEIGHT_PX = 3200;
+
+// Longest part of a page that is pictured, so endless pages stop somewhere.
+const MAX_PAGE_PICTURE_HEIGHT_PX = 24000;
+
+// JPEG quality of the whole-page pictures: readable, but a small file.
+const PAGE_PICTURE_QUALITY = 70;
+
+// Pause at each screen while scrolling, so pictures that load late can appear.
+const SCROLL_PAUSE_MS = 150;
+
+// Smallest close-up picture, so a tiny element is shown with its surroundings.
+const MIN_PICTURE_WIDTH_PX = 320;
+const MIN_PICTURE_HEIGHT_PX = 120;
 
 // Frame colours in the pictures (red = problem, green = fixed).
 const COLOUR_BEFORE = '#EA4335';
@@ -55,6 +74,13 @@ function readFixes(report, fixesFile) {
   for (const fix of fixes) {
     if (!report.findings.some(finding => finding.id === fix.id)) throw new Error('No finding with id ' + fix.id + ' in scan ' + report.scanNumber + '.');
     if (!fix.attributes && !fix.fixedHtml && !fix.css) throw new Error('Fix ' + fix.id + ' needs attributes, fixedHtml or css.');
+  }
+  // The report counts every id, so each one must exist and be listed once.
+  const usedIds = new Set();
+  for (const id of fixes.flatMap(fix => [fix.id, ...(fix.sameAs || [])])) {
+    if (!report.findings.some(finding => finding.id === id)) throw new Error('No finding with id ' + id + ' in scan ' + report.scanNumber + '.');
+    if (usedIds.has(id)) throw new Error('Finding ' + id + ' is listed more than once in fixes.json.');
+    usedIds.add(id);
   }
   return fixes;
 }
@@ -115,30 +141,123 @@ async function getAnnouncement(page, handle) {
   return node.role + (node.name ? ' "' + node.name + '"' : ', with no name');
 }
 
+// Draws a coloured frame on top of the page and returns it, to remove it later.
+async function addFrame(page, box, colour) {
+  return page.evaluateHandle((frameBox, frameColour) => {
+    const GAP_PX = 6; // keeps the frame off the element itself
+    const div = document.createElement('div');
+    div.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:2147483647;border:3px solid ' + frameColour +
+      ';left:' + (frameBox.x - GAP_PX) + 'px;top:' + (frameBox.y - GAP_PX) + 'px;width:' + (frameBox.width + 2 * GAP_PX) +
+      'px;height:' + (frameBox.height + 2 * GAP_PX) + 'px';
+    document.documentElement.appendChild(div);
+    return div;
+  }, box, colour);
+}
+
+// Makes a small picture area larger on all sides, without leaving the page.
+function widenPictureArea(area) {
+  const width = Math.max(area.width, MIN_PICTURE_WIDTH_PX);
+  const height = Math.max(area.height, MIN_PICTURE_HEIGHT_PX);
+  const x = area.x - (width - area.width) / 2;
+  const y = area.y - (height - area.height) / 2;
+  return { x: Math.max(0, Math.min(x, VIEWPORT.width - width)), y: Math.max(0, y), width, height };
+}
+
 // Takes a picture of the element with a coloured frame around it.
 // Also returns a picture without the frame, used to spot visible changes.
 async function takePicture(page, handle, frameColour, withFocus) {
   await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
   await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  await restoreSliders(page);
   if (withFocus) await handle.evaluate(element => element.focus({ preventScroll: true, focusVisible: true }));
   await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
-  const clip = await getPictureArea(handle);
-  if (!clip) return null; // the element takes up no space, so there is nothing to show
+  const area = await getPictureArea(handle);
+  if (!area) return null; // the element takes up no space, so there is nothing to show
+  const clip = widenPictureArea(area);
 
   const plain = Buffer.from(await page.screenshot({ clip }));
-  const visibleBox = await handle.evaluate(readVisibleBox);
-  const frame = await page.evaluateHandle((box, colour) => {
-    const GAP_PX = 6; // keeps the frame off the element itself
-    const div = document.createElement('div');
-    div.style.cssText = 'position:absolute;pointer-events:none;box-sizing:border-box;z-index:2147483647;border:3px solid ' + colour +
-      ';left:' + (box.x - GAP_PX) + 'px;top:' + (box.y - GAP_PX) + 'px;width:' + (box.width + 2 * GAP_PX) +
-      'px;height:' + (box.height + 2 * GAP_PX) + 'px';
-    document.documentElement.appendChild(div);
-    return div;
-  }, visibleBox, frameColour);
+  const frame = await addFrame(page, await handle.evaluate(readVisibleBox), frameColour);
   const framed = Buffer.from(await page.screenshot({ clip }));
   await frame.evaluate(div => div.remove());
   return { plain, framed };
+}
+
+// Scrolls down the whole page once, because many sites only load a picture
+// when it comes into view. Then goes back to the top.
+async function loadLatePictures(page) {
+  await page.evaluate(async (maxHeight, pause) => {
+    for (let y = 0; y < Math.min(document.documentElement.scrollHeight, maxHeight); y += window.innerHeight) {
+      window.scrollTo({ top: y, behavior: 'instant' });
+      await new Promise(resolve => setTimeout(resolve, pause));
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, MAX_PAGE_PICTURE_HEIGHT_PX, SCROLL_PAUSE_MS);
+}
+
+// Stops sliders, so the before and after pictures show the same slide.
+// Without this, a fix can look wrong only because another slide is shown.
+async function stopSliders(page) {
+  await page.evaluate(() => {
+    // Most sliders move on a timer: cancel every timer the page has started.
+    // Timer numbers count up, so the newest number tells us where to stop.
+    const newestTimer = setTimeout(() => {}, 0);
+    for (let id = 1; id <= newestTimer; id++) clearTimeout(id); // also cancels setInterval
+    // Swiper, a popular slider, needs its own stop. It also jumps to a slide
+    // that gets focus, which our focus check does, so both directions are locked.
+    for (const { swiper } of document.querySelectorAll('.swiper, .swiper-container')) {
+      if (!swiper) continue;
+      if (swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop();
+      swiper.allowSlideNext = false;
+      swiper.allowSlidePrev = false;
+    }
+    // Remember how far every sideways-scrolling area is scrolled right now.
+    window.savedSidewaysScroll = Array.from(document.querySelectorAll('body *'))
+      .filter(element => element.scrollWidth > element.clientWidth)
+      .map(element => ({ element, left: element.scrollLeft }));
+  });
+}
+
+// Puts sliders back where stopSliders found them. Chrome scrolls a hidden slide
+// into view when something in it gets focus, which our focus check does.
+async function restoreSliders(page) {
+  await page.evaluate(() => {
+    for (const { element, left } of window.savedSidewaysScroll || []) {
+      if (element.scrollLeft !== left) element.scrollTo({ left, behavior: 'instant' });
+    }
+  });
+}
+
+// Takes a picture of the entire page, with a frame around the given elements.
+// Returns { strips, isCut }: JPEG pictures from top to bottom, and whether the
+// page was too long to show completely. Returns null if it did not work: the
+// rest of the report is still useful without it.
+async function takeWholePagePicture(page, handles, frameColour) {
+  const frames = [];
+  try {
+    await page.evaluate(() => {
+      if (document.activeElement) document.activeElement.blur();
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    await restoreSliders(page);
+    await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
+    for (const handle of handles) {
+      const isShown = await handle.evaluate(element => element.isConnected && element.getBoundingClientRect().width > 0);
+      if (isShown) frames.push(await addFrame(page, await handle.evaluate(readVisibleBox), frameColour));
+    }
+    const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+    const shownHeight = Math.min(pageHeight, MAX_PAGE_PICTURE_HEIGHT_PX);
+    const strips = [];
+    for (let y = 0; y < shownHeight; y += PAGE_STRIP_HEIGHT_PX) {
+      const clip = { x: 0, y, width: VIEWPORT.width, height: Math.min(PAGE_STRIP_HEIGHT_PX, shownHeight - y) };
+      strips.push(Buffer.from(await page.screenshot({ clip, type: 'jpeg', quality: PAGE_PICTURE_QUALITY })));
+    }
+    return { strips, isCut: pageHeight > shownHeight };
+  } catch (error) {
+    console.log('WARNING: no picture of the whole page (' + error.message + ').');
+    return null;
+  } finally {
+    for (const frame of frames) await frame.evaluate(div => div.remove()).catch(() => {});
+  }
 }
 
 // Collects everything the report shows about the element at one moment.
@@ -183,98 +302,27 @@ async function tryFix(page, handle, fix, finding) {
     status = 'CAUSES A NEW PROBLEM';
     detail = newProblems.map(item => item.ruleId + ': ' + item.message).join(' ');
   }
-  return { status, detail, before, after };
-}
-
-// ---------------------------------------------------------------------
-// Writing the report page
-// ---------------------------------------------------------------------
-
-// Makes text safe to show, so HTML from the scanned page is not run.
-function escapeHtml(text) {
-  return String(text ?? '').replace(/[&<>"']/g, char => '&#' + char.charCodeAt(0) + ';');
-}
-
-// One picture with its caption; the image is stored inside the page itself.
-function renderPicture(picture, label, title) {
-  return '<figure class="col-md-6"><figcaption>' + label + '</figcaption><img class="img-fluid border" alt="' +
-    escapeHtml(label + ' the fix: ' + title) + '" src="data:image/png;base64,' + picture.framed.toString('base64') + '"></figure>';
-}
-
-// The pictures of one fix. One is enough when the fix changes nothing visible.
-function renderPictures({ before, after }, title) {
-  if (!before || !before.picture) return '<p class="muted">No picture: this problem has nothing visible to show.</p>';
-  if (!after.picture || before.picture.plain.equals(after.picture.plain)) {
-    return '<div class="row">' + renderPicture(before.picture, 'Before', title) + '</div>' +
-      '<p class="muted">It looks the same after the fix. The change is in what assistive technology gets.</p>';
-  }
-  return '<div class="row">' + renderPicture(before.picture, 'Before', title) + renderPicture(after.picture, 'After', title) + '</div>';
-}
-
-// A titled block of code.
-function renderCode(title, code) {
-  if (!code) return '';
-  const shown = code.length > MAX_HTML_SHOWN ? code.slice(0, MAX_HTML_SHOWN) + ' …' : code;
-  return '<h3>' + title + '</h3><pre tabindex="0"><code>' + escapeHtml(shown) + '</code></pre>';
-}
-
-// The full section for one fix.
-function renderFix({ fix, finding, outcome }) {
-  const title = finding.ruleId + ' ' + finding.rule.name;
-  const { before, after } = outcome;
-  const spoken = before && before.announcement && before.announcement !== after.announcement
-    ? '<p><strong>Screen reader hears:</strong> ' + escapeHtml(before.announcement) + ' → ' + escapeHtml(after.announcement) + '</p>' : '';
-  return '<section class="card p-4 mb-4"><h2>' + escapeHtml(title) + '</h2>' +
-    '<p><span class="status ' + (outcome.status === 'WORKS' ? 'good' : 'bad') + '">' + outcome.status + '</span> ' + escapeHtml(outcome.detail) + '</p>' +
-    '<p><strong>Problem:</strong> ' + escapeHtml(fix.problem) + '</p><p><strong>Why it matters:</strong> ' + escapeHtml(fix.why) + '</p>' +
-    renderPictures(outcome, title) + spoken +
-    renderCode('Current HTML', before ? before.html : finding.snippet) +
-    renderCode('Corrected HTML', fix.attributes || fix.fixedHtml ? (after && after.html) || fix.fixedHtml : '') +
-    renderCode('CSS to add', fix.css) +
-    (fix.check ? '<p class="check"><strong>Please check:</strong> ' + escapeHtml(fix.check) + '</p>' : '') +
-    (fix.sameAs && fix.sameAs.length ? '<p class="muted">Findings ' + escapeHtml(fix.sameAs.join(', ')) + ' need the same kind of fix. They were not tested one by one.</p>' : '') +
-    '</section>';
-}
-
-// Builds the whole page from the sections.
-function renderPage(report, results) {
-  const worked = results.filter(result => result.outcome.status === 'WORKS').length;
-  const pageName = report.pageTitle.trim() || 'a page without a title'; // some pages have no title
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Suggested fixes for ${escapeHtml(pageName)}</title>
-<!-- Bootstrap CSS: grid, cards and spacing -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
-<style>
-  /* Project colours (Material palette) */
-  :root { --color-primary: #1A73E8; --color-dark: #202124; --color-muted: #5F6368; --color-surface: #F8F9FA; --color-white: #FFFFFF; }
-  body { background: var(--color-surface); color: var(--color-dark); font-family: Arial, sans-serif; }
-  h1 { font-size: 1.8rem; } h2 { font-size: 1.3rem; } h3 { font-size: 1rem; margin-top: 1rem; }
-  .card { background: var(--color-white); }
-  .muted { color: var(--color-muted); }
-  .status { color: var(--color-white); padding: 2px 10px; border-radius: 12px; font-weight: bold; }
-  .good { background: #1E6E34; } .bad { background: #B3261E; } /* darker green and red, readable with white text */
-  pre { background: var(--color-surface); padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .check { border-left: 4px solid #FBBC04; padding-left: 12px; }
-</style>
-</head>
-<body>
-<main class="container py-4">
-<h1>Suggested fixes for ${escapeHtml(pageName)}</h1>
-<p>Scan ${escapeHtml(report.scanNumber)} · ${escapeHtml(report.siteName)}<br>${escapeHtml(report.finalUrl)}</p>
-<p><strong>${worked} of ${results.length} fixes tested and working.</strong> They were tried on a temporary copy; the website itself was not changed. A red frame marks the problem and a green frame marks the fixed version.</p>
-${results.map(renderFix).join('\n')}
-</main>
-</body>
-</html>`;
+  // fixedElement: the element after the fix, for the picture of the whole page.
+  return { status, detail, before, after, fixedElement: handle ? result.asElement() : null };
 }
 
 // ---------------------------------------------------------------------
 // The main job
 // ---------------------------------------------------------------------
+
+// Saves the report as a PDF too, pictures included. Returns true if it worked.
+// The HTML report is already saved, so a PDF problem is only a warning.
+async function savePdf(html, report, pdfPath) {
+  try {
+    const pdfBytes = await printHtmlToPdf(html, 'Accessibility report · ' + new URL(report.finalUrl).host);
+    fs.writeFileSync(pdfPath, pdfBytes);
+    return true;
+  } catch (error) {
+    // For example the old PDF is still open in a PDF viewer, which locks the file.
+    console.log('WARNING: the PDF could not be saved (' + error.message + '). If ' + pdfPath + ' is open, close it and run this again.');
+    return false;
+  }
+}
 
 // Tries every fix, writes the report and prints a short result list.
 async function main() {
@@ -301,6 +349,11 @@ async function main() {
       jobs.push({ fix, finding, handle: finding.selector ? await page.$(finding.selector) : null });
     }
 
+    // The entire page before any fix, with a frame around each problem.
+    await loadLatePictures(page);
+    await stopSliders(page).catch(error => console.log('WARNING: moving sliders were not stopped (' + error.message + ').'));
+    const wholePage = { before: await takeWholePagePicture(page, jobs.map(job => job.handle).filter(Boolean), COLOUR_BEFORE) };
+
     const results = [];
     for (const { fix, finding, handle } of jobs) {
       let outcome;
@@ -314,10 +367,21 @@ async function main() {
       console.log('Finding ' + fix.id + ' (' + finding.ruleId + '): ' + outcome.status + '. ' + outcome.detail);
     }
 
+    // CSS works for the whole page, so it also belongs in the "After" picture
+    // when its own element was not found and the fix could not be tested.
+    for (const { fix, finding } of jobs.filter(job => job.finding.selector && !job.handle && job.fix.css)) {
+      await page.addStyleTag({ content: fix.css }).catch(error => console.log('WARNING: the CSS for finding ' + finding.id + ' was not added (' + error.message + ').'));
+    }
+    const fixedElements = results.filter(({ outcome }) => outcome.status === 'WORKS' && outcome.fixedElement).map(({ outcome }) => outcome.fixedElement);
+    wholePage.after = await takeWholePagePicture(page, fixedElements, COLOUR_AFTER);
+
     // One report per scan: trying improved fixes replaces the earlier report.
     const reportPath = path.join(folder, 'fix-report.html');
-    fs.writeFileSync(reportPath, renderPage(report, results));
-    console.log('\nPage: ' + report.finalUrl + '\nReport: ' + reportPath);
+    const html = renderReportPage(report, results, wholePage);
+    fs.writeFileSync(reportPath, html);
+    const pdfPath = path.join(folder, 'fix-report.pdf');
+    const hasPdf = await savePdf(html, report, pdfPath);
+    console.log('\nPage: ' + report.finalUrl + '\nReport: ' + reportPath + (hasPdf ? '\nPDF: ' + pdfPath : ''));
   } catch (error) {
     console.error('Fix report failed: ' + error.message);
     process.exitCode = 1;

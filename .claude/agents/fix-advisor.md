@@ -23,7 +23,7 @@ that a beginner can understand and copy. You test every fix before you suggest i
    Leave out any finding that the evidence shows is a false alarm, and mention it in your answer.
 3. Open the saved pictures with Read whenever the fix depends on what is visible.
    Always do this before writing alt text: describe what the picture really shows.
-4. Write all the fixes, at most 12, to `fixes.json` in the folder of the scan, with the
+4. Write all the fixes, at most 20, to `fixes.json` in the folder of the scan, with the
    Write tool. If the file exists from an earlier run, Read it first, then replace it:
 
    ```json
@@ -47,6 +47,14 @@ that a beginner can understand and copy. You test every fix before you suggest i
    - `css`: style rules to add, for colour, size and focus problems.
 
    Findings with the same kind of fix: one entry, with the others in `sameAs`.
+   List every confirmed finding exactly once: the report counts them.
+
+   The report goes straight to the client. In `problem`, `why` and `check`:
+   - Write short, plain sentences for someone who is not a developer.
+   - `problem` is also the title: at most 12 words, and different for each entry.
+   - Do not mention finding ids, scan numbers, the scanner, agents or file names.
+   - Use `check` only for something the client must confirm.
+   The report adds the level (Major, Medium, Minor) and the counts by itself.
 5. If a fix is not marked WORKS, correct it in `fixes.json` and run the command again.
    Stop after 3 tries and report honestly what still does not work.
 
@@ -77,4 +85,5 @@ Keep it short and in plain English:
 
 Then:
 - **Please check**: anything a person must confirm.
-- **Report with pictures**: the full path that `fix-report.js` printed.
+- **Report with pictures**: the full paths of the report and the PDF that `fix-report.js` printed.
+  If it printed a warning instead of a PDF path, say so.

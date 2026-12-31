@@ -273,13 +273,19 @@ function buildReportHtml(report) {
 
 // Renders the report as a PDF and returns its bytes (a Uint8Array).
 async function createPdfFromReport(report) {
+  return printHtmlToPdf(buildReportHtml(report), 'WCAG 2.2 report · ' + truncate(report.finalUrl, 90));
+}
+
+// Prints any HTML page to an A4 PDF, with headerText at the top of each page.
+// Also used by fix-report.js. Returns the bytes (a Uint8Array).
+async function printHtmlToPdf(html, headerText) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
     // Our report page needs no JavaScript. Turning it off means nothing
     // inside the report (e.g. a strange snippet) could ever run.
     await page.setJavaScriptEnabled(false);
-    await page.setContent(buildReportHtml(report), { waitUntil: 'load' });
+    await page.setContent(html, { waitUntil: 'load' });
 
     // Small header and footer on every page, with page numbers.
     // Chrome fills in the "pageNumber" / "totalPages" classes itself.
@@ -289,8 +295,7 @@ async function createPdfFromReport(report) {
       margin: PAGE_MARGINS,
       printBackground: true, // keep the coloured badges and boxes
       displayHeaderFooter: true,
-      headerTemplate: '<div style="' + headerFooterStyle + '">WCAG 2.2 report · ' +
-        escapeHtml(truncate(report.finalUrl, 90)) + '</div>',
+      headerTemplate: '<div style="' + headerFooterStyle + '">' + escapeHtml(headerText) + '</div>',
       footerTemplate: '<div style="' + headerFooterStyle + ' text-align: right;">Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>'
     });
   } finally {
@@ -299,4 +304,4 @@ async function createPdfFromReport(report) {
   }
 }
 
-module.exports = { createPdfFromReport, buildReportHtml, buildPdfFileName, isValidReport };
+module.exports = { createPdfFromReport, printHtmlToPdf, buildReportHtml, buildPdfFileName, isValidReport };
