@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<!--
+  Demo page for testing user flows (flows/demo-menu-dialog.json).
+  The page itself is clean. Its problems are only visible after you
+  interact, so a normal scan cannot find them:
+    Menu (button "Menu"):
+      - a link with no text (2.4.4)
+    "Newsletter" dialog (badly built):
+      - an input without a label (1.3.1 / 3.3.2 / 4.1.2)
+      - a close button with no name (4.1.2)
+      - focus is NOT moved into the dialog when it opens (expectFocusIn fails)
+      - Escape does NOT close it (expectHidden fails)
+    "Settings" dialog (built correctly): labelled, moves focus inside,
+      closes with Escape and gives focus back to its button.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Menus and dialogs – Demo app</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
+    button { font-size: 1rem; padding: .5rem 1rem; min-height: 40px; border: 1px solid #1a5fb4; background: #fff; color: #1a5fb4; border-radius: 4px; }
+    button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #b35900; outline-offset: 2px; }
+    #main-menu { list-style: none; padding: .5rem; margin: .25rem 0; border: 1px solid #767676; width: 14rem; }
+    #main-menu a { display: block; padding: .5rem; min-height: 24px; color: #1a5fb4; }
+    .dialog { position: fixed; top: 20%; left: 50%; transform: translateX(-50%); width: 22rem; padding: 1.5rem;
+              background: #fff; border: 2px solid #1a1a1a; border-radius: 8px; }
+    .dialog label { display: block; font-weight: 600; margin-bottom: .25rem; }
+    .dialog input { display: block; width: 100%; padding: .5rem; font-size: 1rem; margin-bottom: 1rem; box-sizing: border-box; }
+    .icon-close { width: 40px; height: 40px; position: absolute; top: .5rem; right: .5rem; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <button id="menu-button" type="button" aria-expanded="false" aria-controls="main-menu">Menu</button>
+      <ul id="main-menu" hidden>
+        <li><a href="good-page.html">Home</a></li>
+        <li><a href="account.html">My account</a></li>
+        <!-- Planted problem: a link with no text (2.4.4). -->
+        <li><a href="help.html"><span class="icon-help"></span></a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Menus and dialogs</h1>
+    <p>Use the buttons to open the two dialogs.</p>
+    <p>
+      <button id="open-newsletter" type="button">Join the newsletter</button>
+      <button id="open-settings" type="button">Open settings</button>
+    </p>
+  </main>
+
+  <!-- Badly built dialog: no name, unlabelled field, unnamed close button. -->
+  <div id="newsletter" class="dialog" role="dialog" hidden>
+    <p>Get our news every week.</p>
+    <input type="email" name="email">
+    <button id="newsletter-close" class="icon-close" type="button"></button>
+  </div>
+
+  <!-- Correctly built dialog. -->
+  <div id="settings" class="dialog" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+    <h2 id="settings-title">Settings</h2>
+    <label for="display-name">Display name</label>
+    <input id="display-name" name="displayName" autocomplete="nickname">
+    <button id="settings-close" type="button">Close</button>
+  </div>
+
+  <script>
+    // Menu: toggles with its button; Escape closes it and gives focus back.
+    const menuButton = document.getElementById('menu-button');
+    const menu = document.getElementById('main-menu');
+    const setMenu = open => { menu.hidden = !open; menuButton.setAttribute('aria-expanded', String(open)); };
+    menuButton.addEventListener('click', () => setMenu(menu.hidden));
+    menu.addEventListener('keydown', event => { if (event.key === 'Escape') { setMenu(false); menuButton.focus(); } });
+    menuButton.addEventListener('keydown', event => { if (event.key === 'Escape') setMenu(false); });
+
+    // Newsletter dialog (bad): opens, but focus stays on the button and Escape does nothing.
+    const newsletter = document.getElementById('newsletter');
+    document.getElementById('open-newsletter').addEventListener('click', () => { newsletter.hidden = false; });
+    document.getElementById('newsletter-close').addEventListener('click', () => { newsletter.hidden = true; });
+
+    // Settings dialog (good): focus moves inside; Escape or Close closes it and returns focus.
+    const settings = document.getElementById('settings');
+    const openSettings = document.getElementById('open-settings');
+    const closeSettings = () => { settings.hidden = true; openSettings.focus(); };
+    openSettings.addEventListener('click', () => { settings.hidden = false; document.getElementById('display-name').focus(); });
+    document.getElementById('settings-close').addEventListener('click', closeSettings);
+    settings.addEventListener('keydown', event => { if (event.key === 'Escape') closeSettings(); });
+  </script>
+</body>
+</html>

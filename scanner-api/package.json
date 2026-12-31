@@ -1,0 +1,22 @@
+{
+  "name": "wcag-page-scanner-api",
+  "version": "1.0.0",
+  "description": "WCAG Page Scanner API: opens a page in headless Chrome and checks it against WCAG 2.2 rules",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "scan": "node src/cli.js",
+    "login": "node src/login.js",
+    "crawl": "node src/crawl-cli.js",
+    "flow": "node src/flow-cli.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.3.0",
+    "puppeteer-core": "^26.3.0"
+  }
+}

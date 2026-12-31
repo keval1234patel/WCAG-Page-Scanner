@@ -1,0 +1,44 @@
+// Styles for the flow result panel only.
+
+// The panel uses the white surface, like the other cards.
+.flow-results {
+  background: var(--color-white);
+  border-radius: 12px;
+}
+
+// Headline number boxes: light grey, red for errors, yellow for review.
+.stat {
+  background: var(--color-surface);
+  border-radius: 8px;
+}
+.stat-error {
+  background: var(--color-danger-light);
+  color: var(--color-danger-text);
+}
+.stat-warning {
+  background: var(--color-warning-light);
+  color: var(--color-warning-text);
+}
+.stat-value {
+  font-size: 1.75rem;
+  font-weight: 600;
+  line-height: 1.1;
+}
+.stat-label {
+  font-size: 0.875rem;
+}
+
+// Results: dark red for failures, dark green for passed checks
+// (both readable on white; colour is not the only sign, the text says it too).
+.result-bad {
+  color: var(--color-danger-text);
+  font-weight: 500;
+}
+.result-good {
+  color: var(--color-success-text);
+}
+
+// Skipped steps (after a failure) are greyed out.
+.step-muted {
+  color: var(--color-muted);
+}

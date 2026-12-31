@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!-- TEST PAGE WITH NO KNOWN PROBLEMS.
+     It uses the same kinds of elements as bad-page.html, but done
+     correctly. The scanner should report nothing here; anything it does
+     report is a false alarm we need to fix. -->
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in – Example Shop</title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #ffffff; color: #202124; }
+    .muted { color: #5f6368; }                       /* about 6.3:1 on white */
+    a:focus-visible, button:focus-visible, input:focus-visible { outline: 3px solid #1a73e8; }
+    .icon-button { min-width: 44px; min-height: 44px; }
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/cart" aria-label="Cart, 2 items"><svg width="16" height="16" aria-hidden="true"></svg></a>
+    </nav>
+  </header>
+
+  <main>
+    <h1>Sign in to your account</h1>
+    <p class="muted">Use the email address you registered with.</p>
+    <img src="https://picsum.photos/seed/shop/200/100" alt="Shop front with a blue awning">
+    <img src="https://picsum.photos/seed/line/200/4" alt="">
+
+    <h2>Your details</h2>
+    <form>
+      <label for="email">Email address</label>
+      <input id="email" type="email" autocomplete="email">
+
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password">
+
+      <label><input type="checkbox" name="remember"> Remember me</label>
+
+      <button type="submit" class="icon-button">Sign in</button>
+    </form>
+
+    <h2>Need help?</h2>
+    <p>Read the <a href="/help/sign-in">sign-in help guide</a> or contact support.</p>
+    <button class="icon-button" aria-label="Close help">×</button>
+  </main>
+</body>
+</html>

@@ -1,0 +1,17 @@
+// Styles for the user flow list only.
+
+// The card uses the white surface, like the other cards.
+.flow-list {
+  background: var(--color-white);
+  border-radius: 12px;
+}
+
+// A thin line between flows.
+.flow-row + .flow-row {
+  border-top: 1px solid var(--color-surface);
+}
+
+// Broken flow files: dark red text, readable on white.
+.flow-error {
+  color: var(--color-danger-text);
+}

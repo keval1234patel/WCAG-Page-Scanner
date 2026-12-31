@@ -1,0 +1,112 @@
+// Styles for the findings list only.
+
+// Remove the default fieldset border/padding so it lines up with the dropdown.
+.filter-group {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+// One collapsible rule block.
+.rule-group {
+  background: var(--color-white);
+  border-radius: 12px;
+}
+
+// The clickable header of a rule block.
+.rule-summary {
+  cursor: pointer;
+  list-style: none;   // hide the default triangle (we draw our own below)
+
+  &::-webkit-details-marker { display: none; }
+
+  // Our own arrow: points right when closed, down when open.
+  &::before {
+    content: '▸';
+    color: var(--color-muted);
+    transition: transform 0.15s ease;
+  }
+
+  // Clear focus ring for keyboard users (rule 2.4.7 — practise what we check).
+  &:focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 2px;
+    border-radius: 12px;
+  }
+}
+
+// Rotate the arrow when the block is open.
+details[open] > .rule-summary::before {
+  transform: rotate(90deg);
+}
+
+// Rule number, e.g. "1.4.3", in a fixed-width font so numbers line up.
+.rule-id {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
+
+// Level badge: neutral grey-blue.
+.level-badge {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+}
+
+// Error and warning badges: light backgrounds with dark text,
+// so they meet the 4.5:1 contrast rule.
+.badge-error {
+  background: var(--color-danger-light);
+  color: var(--color-danger-text);
+}
+.badge-warning {
+  background: var(--color-warning-light);
+  color: var(--color-warning-text);
+}
+
+// The rule's plain-language explanation.
+.rule-description {
+  color: var(--color-muted);
+}
+
+// One problem: a coloured bar on the left shows error vs warning.
+.finding {
+  border-left: 4px solid var(--color-muted);
+  padding: 0.75rem 0 0.75rem 1rem;
+
+  & + & { border-top: 1px solid var(--color-surface); }
+}
+.finding-error { border-left-color: var(--color-danger); }
+.finding-warning { border-left-color: var(--color-warning); }
+
+// CSS selector text.
+.selector {
+  color: var(--color-dark);
+  background: var(--color-surface);
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+
+// Copy button: at least 24px tall (rule 2.5.8).
+.copy-button {
+  min-height: 28px;
+  white-space: nowrap;
+}
+
+// The HTML snippet: dark code block that wraps long lines.
+.snippet {
+  background: var(--color-dark);
+  color: #e8eaed; // light grey on near-black: about 14:1 contrast
+  padding: 0.75rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+// Message box when nothing is found.
+.empty-state {
+  background: var(--color-white);
+  border-radius: 12px;
+}

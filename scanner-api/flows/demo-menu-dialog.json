@@ -1,0 +1,33 @@
+{
+  "name": "demo-menu-dialog",
+  "description": "Demo: open the menu and both dialogs on test-pages/menu-dialog.html and check them",
+  "startUrl": "http://localhost:3000/test-pages/menu-dialog.html",
+  "steps": [
+    { "action": "scan", "label": "Page with everything closed" },
+
+    { "action": "click", "selector": "#menu-button" },
+    { "action": "waitFor", "selector": "#main-menu" },
+    { "action": "scan", "label": "Main menu open", "scope": "#main-menu" },
+    { "action": "focus", "selector": "#main-menu a" },
+    { "action": "press", "key": "Escape" },
+    { "action": "expectHidden", "selector": "#main-menu", "ruleId": "2.1.1", "message": "Escape should close the main menu" },
+    { "action": "expectFocusIn", "selector": "#menu-button", "message": "After closing, focus should go back to the Menu button" },
+
+    { "action": "click", "selector": "#open-newsletter" },
+    { "action": "waitFor", "selector": "#newsletter" },
+    { "action": "expectFocusIn", "selector": "#newsletter", "message": "Focus should move into the newsletter dialog when it opens" },
+    { "action": "scan", "label": "Newsletter dialog open", "scope": "#newsletter" },
+    { "action": "press", "key": "Escape" },
+    { "action": "expectHidden", "selector": "#newsletter", "ruleId": "2.1.1", "message": "Escape should close the newsletter dialog" },
+    { "action": "click", "selector": "#newsletter-close" },
+    { "action": "waitFor", "selector": "#newsletter", "state": "hidden" },
+
+    { "action": "click", "selector": "#open-settings" },
+    { "action": "waitFor", "selector": "#settings" },
+    { "action": "expectFocusIn", "selector": "#settings", "message": "Focus should move into the settings dialog when it opens" },
+    { "action": "scan", "label": "Settings dialog open", "scope": "#settings" },
+    { "action": "press", "key": "Escape" },
+    { "action": "expectHidden", "selector": "#settings", "ruleId": "2.1.1", "message": "Escape should close the settings dialog" },
+    { "action": "expectFocusIn", "selector": "#open-settings", "message": "After closing, focus should go back to the Open settings button" }
+  ]
+}

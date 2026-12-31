@@ -1,0 +1,114 @@
+<!-- A whole-site scan. "region" + aria-labelledby lets screen-reader users jump to it. -->
+<section class="crawl card border-0 shadow-sm p-4" aria-labelledby="crawl-heading">
+  <!-- Title, status and the Stop button while it runs. -->
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <h2 id="crawl-heading" class="h4 mb-1">
+      Whole-site scan
+      <span class="badge ms-2 align-middle {{ statusClass() }}">{{ crawl.status }}</span>
+    </h2>
+    @if (crawl.status === 'running') {
+      <button type="button" class="btn btn-outline-danger btn-sm" [disabled]="isStopping" (click)="stopRequested.emit()">
+        {{ isStopping ? 'Stopping…' : 'Stop' }}
+      </button>
+    }
+  </div>
+  <p class="text-muted small mb-3 text-break">
+    From {{ crawl.startUrl }}
+    @if (crawl.session) { · logged in with session <strong>{{ crawl.session }}</strong> }
+    · up to {{ crawl.settings.maxPages }} pages, {{ crawl.settings.maxDepth }} links deep
+    · started {{ crawl.startedAt | date: 'medium' }}
+  </p>
+
+  <!-- Why it stopped (user, expired login, failure). -->
+  @if (crawl.stopReason) {
+    <div class="alert py-2" [class.alert-warning]="crawl.status === 'stopped'" [class.alert-danger]="crawl.status === 'failed'" role="status">
+      {{ crawl.stopReason }}
+    </div>
+  }
+
+  <!-- Progress bar. role="progressbar" with values lets screen readers read it. -->
+  @if (crawl.status === 'running') {
+    <div class="progress mb-3" role="progressbar" aria-label="Crawl progress"
+         [attr.aria-valuenow]="finishedCount" aria-valuemin="0" [attr.aria-valuemax]="crawl.settings.maxPages">
+      <div class="progress-bar progress-bar-striped progress-bar-animated" [style.width.%]="progressPercent"></div>
+    </div>
+  }
+
+  <!-- Headline numbers: 2 per row on phones, 4 on wider screens. -->
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="stat p-3"><div class="stat-value">{{ crawl.totals.pagesScanned }}</div><div class="stat-label">Pages scanned</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat stat-error p-3"><div class="stat-value">{{ crawl.totals.errors }}</div><div class="stat-label">Errors</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat stat-warning p-3"><div class="stat-value">{{ crawl.totals.warnings }}</div><div class="stat-label">To review</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat p-3"><div class="stat-value">{{ crawl.totals.pagesFailed }}</div><div class="stat-label">Pages failed</div></div></div>
+  </div>
+
+  <!-- Rules on the most pages: usually a shared header, menu or template. -->
+  @if (topRules.length > 0) {
+    <h3 class="h6 mt-2">Rules broken on the most pages <span class="text-muted fw-normal">(fix shared templates first)</span></h3>
+    <div class="table-responsive mb-3">
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th scope="col">Rule</th><th scope="col">Level</th><th scope="col" class="text-end">Pages</th><th scope="col" class="text-end">Problems</th></tr></thead>
+        <tbody>
+          @for (rule of topRules; track rule.ruleId) {
+            <tr>
+              <td>{{ rule.ruleId }} {{ rule.name }}</td>
+              <td>{{ rule.level }}</td>
+              <td class="text-end">{{ rule.pages }}</td>
+              <td class="text-end">{{ rule.findings }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+
+  <!-- Every page. "View" opens that page's full report below. -->
+  <h3 class="h6 mt-2">Pages</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">Page</th>
+          <th scope="col" class="text-end">Errors</th>
+          <th scope="col" class="text-end">To review</th>
+          <th scope="col" class="ps-4">Scan</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (page of sortedPages; track page.url) {
+          <tr [class.table-active]="page.scanNumber && page.scanNumber === selectedScanNumber">
+            <td class="text-break">
+              <span class="page-title">{{ page.title || shortAddress(page) }}</span>
+              <span class="d-block small text-muted">{{ shortAddress(page) }}</span>
+              @if (page.status !== 'scanned') {
+                <span class="d-block small" [class.text-danger-emphasis]="page.status === 'failed'">
+                  {{ page.status === 'scanning' ? 'Scanning…' : page.status + ': ' + page.error }}
+                </span>
+              }
+            </td>
+            <td class="text-end">{{ page.errors ?? '–' }}</td>
+            <td class="text-end">{{ page.warnings ?? '–' }}</td>
+            <td class="ps-4">{{ page.scanNumber ?? '–' }}</td>
+            <td class="text-end">
+              @if (page.scanNumber) {
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="pageSelected.emit(page.scanNumber)">
+                  View<span class="visually-hidden"> report for {{ shortAddress(page) }}</span>
+                </button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <!-- What was not followed, so nothing silently looks "covered". -->
+  @if (skippedTotal > 0) {
+    <p class="small text-muted mt-3 mb-0">
+      Links not followed: {{ crawl.skippedLinks.excluded }} skipped for safety (log out, delete…),
+      {{ crawl.skippedLinks.offSite }} to other sites, {{ crawl.skippedLinks.file }} files,
+      {{ crawl.skippedLinks.loginPage }} to the login page, {{ crawl.skippedLinks.notScanned }} over the page limit or after stopping.
+    </p>
+  }
+</section>

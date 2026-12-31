@@ -1,0 +1,105 @@
+<!-- Summary of one scan. "region" + aria-labelledby lets screen-reader
+     users jump straight to it. -->
+<section class="summary card border-0 shadow-sm p-4" aria-labelledby="summary-heading">
+  <!-- Which page was scanned, with the PDF export button on the right
+       (it drops below the title on narrow screens). -->
+  <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
+    <h2 id="summary-heading" class="h4 mb-1">{{ report.pageTitle || 'Untitled page' }}</h2>
+    <button type="button" class="btn btn-outline-primary btn-sm export-button"
+            [disabled]="isExporting" (click)="exportPdfRequested.emit()">
+      @if (isExporting) {
+        <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+        Creating PDF…
+      } @else {
+        Download PDF
+      }
+    </button>
+  </div>
+  <!-- The scan number: use it to ask an agent about exactly these results. -->
+  @if (report.scanNumber) {
+    <p class="mb-1"><strong>Scan {{ report.scanNumber }}</strong> · {{ report.siteName }}</p>
+  } @else {
+    <p class="mb-1">This scan could not be saved, so it has no scan number.</p>
+  }
+  <p class="text-muted small mb-3 text-break">
+    <a [href]="report.finalUrl" target="_blank" rel="noopener">{{ report.finalUrl }}</a>
+    <span class="visually-hidden">(opens in a new tab)</span>
+    · scanned {{ report.scannedAt | date: 'medium' }}
+    · {{ report.standard }} level {{ report.targetLevel }}
+    @if (report.session) {
+      · logged in with session <strong>{{ report.session.name }}</strong>
+    }
+    @if (report.flow) {
+      · flow <strong>{{ report.flow.name }}</strong>, step {{ report.flow.step }}: {{ report.flow.label }}
+      @if (report.flow.scope) { (only inside <code>{{ report.flow.scope }}</code>) }
+    }
+  </p>
+
+  <!-- Warn when the scanned page was itself an error page. -->
+  @if (isErrorPage) {
+    <div class="alert alert-warning py-2" role="status">
+      The site answered with HTTP {{ report.httpStatus }}, so this report is about its error page.
+    </div>
+  }
+
+  <!-- Four headline numbers in a responsive Bootstrap grid:
+       2 per row on phones, 4 per row on wider screens. -->
+  <div class="row g-3">
+    <div class="col-6 col-md-3">
+      <div class="stat stat-error">
+        <span class="stat-value">{{ report.summary.errors }}</span>
+        <span class="stat-label">Errors</span>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat stat-warning">
+        <span class="stat-value">{{ report.summary.warnings }}</span>
+        <span class="stat-label">To review</span>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat">
+        <span class="stat-value">{{ report.summary.rulesAffected }}</span>
+        <span class="stat-label">Rules affected</span>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="stat">
+        <span class="stat-value">{{ durationSeconds | number: '1.1-1' }}s</span>
+        <span class="stat-label">Scan time</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Problems split by WCAG level. -->
+  <p class="small text-muted mt-3 mb-0">
+    By level: <strong>A</strong> {{ report.summary.byLevel.A }} ·
+    <strong>AA</strong> {{ report.summary.byLevel.AA }}
+  </p>
+
+  <!-- Checks that crashed. -->
+  @for (check of failedChecks; track check.label) {
+    <div class="alert alert-danger py-2 mt-3 mb-0" role="alert">
+      The check “{{ check.label }}” could not finish: {{ check.error }}
+    </div>
+  }
+
+  <!-- Limits hit during the scan (e.g. only the first 200 elements tested). -->
+  @for (note of report.notes; track note) {
+    <p class="small text-muted mt-2 mb-0">Note: {{ note }}</p>
+  }
+
+  <!-- What to type in Claude Code to have these results checked by an agent. -->
+  @if (report.scanNumber) {
+    <p class="small mt-3 mb-0">
+      To check these results, ask Claude Code:
+      <code>Use the false-alarm-checker agent on scan {{ report.scanNumber }}</code>
+    </p>
+  }
+
+  <!-- An honest reminder of what an automated scan can and cannot do. -->
+  <p class="manual-reminder small mt-3 mb-0">
+    An automated scan finds only part of WCAG problems. Captions, keyboard traps, clear
+    error messages and more still need a person to test them.
+  </p>
+</section>

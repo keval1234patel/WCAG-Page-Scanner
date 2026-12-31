@@ -1,0 +1,81 @@
+<!-- The result of one user flow. -->
+<section class="flow-results card border-0 shadow-sm p-4" aria-labelledby="flow-results-heading">
+  <h2 id="flow-results-heading" class="h4 mb-1">
+    Flow: {{ run.flowName }}
+    <span class="badge ms-2 align-middle {{ statusClass() }}">{{ run.status }}</span>
+  </h2>
+  <p class="text-muted small mb-3 text-break">
+    {{ run.description || run.startUrl }}
+    @if (run.session) { · logged in with session <strong>{{ run.session }}</strong> }
+    · {{ run.startedAt | date: 'medium' }}
+  </p>
+
+  <!-- A step that could not be done (wrong selector, page changed…). -->
+  @if (run.error) {
+    <div class="alert alert-danger py-2" role="alert">
+      {{ run.error }}
+      @if (run.failureScreenshot) {
+        <span class="d-block small mt-1">A picture of the page at that moment: <code>{{ run.failureScreenshot }}</code></span>
+      }
+    </div>
+  }
+
+  <!-- Headline numbers. -->
+  <div class="row g-3 mb-3">
+    <div class="col-6 col-md-3"><div class="stat p-3"><div class="stat-value">{{ run.totals.scans }}</div><div class="stat-label">States scanned</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat stat-error p-3"><div class="stat-value">{{ run.totals.errors }}</div><div class="stat-label">Errors</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat stat-warning p-3"><div class="stat-value">{{ run.totals.warnings }}</div><div class="stat-label">To review</div></div></div>
+    <div class="col-6 col-md-3"><div class="stat p-3" [class.stat-error]="run.totals.checksFailed > 0"><div class="stat-value">{{ run.totals.checksFailed }} / {{ run.checks.length }}</div><div class="stat-label">Keyboard checks failed</div></div></div>
+  </div>
+
+  <!-- Failed keyboard/behaviour checks are findings too. -->
+  @if (failedChecks.length > 0) {
+    <h3 class="h6">Keyboard and behaviour problems</h3>
+    <ul class="mb-3">
+      @for (check of failedChecks; track check.step) {
+        <li>
+          @if (check.ruleId) { <strong>WCAG {{ check.ruleId }}:</strong> }
+          {{ check.message }} <span class="text-muted small">(step {{ check.step }})</span>
+        </li>
+      }
+    </ul>
+  }
+
+  <!-- Every step, in order. -->
+  <h3 class="h6">Steps</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th scope="col">#</th>
+          <th scope="col">Action</th>
+          <th scope="col">What</th>
+          <th scope="col">Result</th>
+          <th scope="col"><span class="visually-hidden">Actions</span></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (step of run.steps; track step.step) {
+          <tr [class.table-active]="step.scanNumber && step.scanNumber === selectedScanNumber"
+              [class.step-muted]="step.status === 'skipped'">
+            <td>{{ step.step }}</td>
+            <td><code>{{ step.action }}</code></td>
+            <td class="text-break">{{ describe(step) }}</td>
+            <td class="text-break" [class.result-bad]="step.status === 'failed' || step.passed === false"
+                [class.result-good]="step.passed === true">
+              {{ result(step) }}
+              @if (step.scanNumber) { <span class="text-muted small">(scan {{ step.scanNumber }})</span> }
+            </td>
+            <td class="text-end">
+              @if (step.scanNumber) {
+                <button type="button" class="btn btn-sm btn-outline-primary" (click)="scanSelected.emit(step.scanNumber)">
+                  View<span class="visually-hidden"> report for {{ describe(step) }}</span>
+                </button>
+              }
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</section>

@@ -1,0 +1,36 @@
+// Styles for the URL form only (Angular keeps them inside this component).
+
+// The form card uses the white surface colour.
+.scan-form {
+  background: var(--color-white);
+  border-radius: 12px;
+}
+
+// Validation text uses the darker red, which is readable on white
+// (the bright brand red is too light for small text).
+.validation-message {
+  color: var(--color-danger-text);
+  font-weight: 500;
+}
+
+// Sample buttons: light blue chips that match the brand.
+.btn-sample {
+  background: var(--color-primary-light);
+  color: var(--color-primary-text);
+  border: 1px solid transparent;
+  min-height: 32px; // comfortably above the 24px target size rule (2.5.8)
+
+  &:hover {
+    border-color: var(--color-primary);
+  }
+}
+
+// The "Log in with" list: not wider than needed on big screens.
+.session-row .form-select {
+  max-width: 28rem;
+}
+
+// Small number boxes for the crawl limits.
+.limit-input {
+  width: 7rem;
+}

@@ -1,0 +1,3 @@
+node_modules/
+# Saved logins: they work like keys to the accounts. Never commit them.
+sessions/

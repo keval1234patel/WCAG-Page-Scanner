@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<!--
+  Demo login page for testing saved sessions (no real accounts).
+  "Log in" stores a cookie AND a localStorage token, like many real apps,
+  then opens account.html, which needs both.
+  Try:  npm run login -- http://localhost:3000/test-pages/login.html --name demo
+        npm run scan  -- http://localhost:3000/test-pages/account.html --session demo
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in – Demo app</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 28rem; margin: 3rem auto; padding: 0 1rem; color: #1a1a1a; }
+    label { display: block; margin-top: 1rem; font-weight: 600; }
+    input { display: block; width: 100%; padding: .5rem; margin-top: .25rem; font-size: 1rem; }
+    button { margin-top: 1.5rem; padding: .6rem 1.5rem; font-size: 1rem; background: #1a5fb4; color: #fff; border: 0; border-radius: 4px; }
+    button:focus-visible, input:focus-visible { outline: 3px solid #f5a300; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Log in to the demo app</h1>
+    <p>Any username and password work. Nothing is sent anywhere.</p>
+    <form id="login-form">
+      <label for="username">Username</label>
+      <input id="username" name="username" autocomplete="username" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Log in</button>
+    </form>
+  </main>
+  <script>
+    // Fake login: remember the user the way real apps do, then go to the account page.
+    document.getElementById('login-form').addEventListener('submit', event => {
+      event.preventDefault();
+      document.cookie = 'demo_session=logged-in; path=/; max-age=3600; SameSite=Lax';
+      localStorage.setItem('demo_token', 'token-for-' + (document.getElementById('username').value || 'user'));
+      location.href = 'account.html';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<!-- TEST PAGE WITH KNOWN PROBLEMS.
+     Every block below breaks one rule on purpose, so we can confirm the
+     scanner finds it. The comment above each block says what to expect. -->
+<!-- Expect 3.1.1: no lang attribute on <html> -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <!-- Expect 1.4.4: zoom blocked twice (user-scalable=no, maximum-scale=1) -->
+  <meta name="viewport" content="width=device-width, user-scalable=no, maximum-scale=1">
+  <!-- Expect 2.4.2: empty title -->
+  <title> </title>
+  <style>
+    body { font-family: Arial, sans-serif; background: #ffffff; color: #202124; }
+    .faint { color: #aaaaaa; }                      /* about 2.3:1 on white */
+    .no-focus:focus { outline: none; }              /* removes the focus ring */
+    .tiny { width: 16px; height: 16px; padding: 0; border: 1px solid #333; }
+    .hero { background-image: linear-gradient(#000, #333); color: #fff; padding: 8px; }
+  </style>
+</head>
+<body>
+  <!-- Expect 1.3.1: no <h1>, and the level jumps from h2 to h4; one empty heading -->
+  <h2>Products</h2>
+  <h4>Featured</h4>
+  <h3></h3>
+
+  <!-- Expect 1.1.1: missing alt, file-name alt, generic alt -->
+  <img src="https://picsum.photos/seed/a/100/60">
+  <img src="https://picsum.photos/seed/b/100/60" alt="IMG_2041.jpg">
+  <img src="https://picsum.photos/seed/c/100/60" alt="image">
+
+  <!-- Expect 1.4.3: low contrast text; plus a "could not measure" warning -->
+  <p class="faint">This grey text is hard to read.</p>
+  <div class="hero">Text over a gradient</div>
+
+  <!-- Expect 2.4.4: empty link and a "click here" link -->
+  <a href="/cart"><span class="icon"></span></a>
+  <p>For prices <a href="/prices">click here</a>.</p>
+
+  <!-- Expect 2.4.7: link with outline removed and no other focus style -->
+  <a class="no-focus" href="/about">About us</a>
+
+  <!-- Expect 2.5.8: two small buttons right next to each other -->
+  <div>
+    <button class="tiny" aria-label="Previous">‹</button><button class="tiny" aria-label="Next">›</button>
+  </div>
+
+  <!-- Expect 2.5.3: visible text "Send" is not in the name "Submit form" -->
+  <button aria-label="Submit form">Send</button>
+
+  <!-- Expect 4.1.2: role typo, aria attribute typo, broken labelledby,
+       focusable element inside aria-hidden, checkbox without aria-checked,
+       button with no name -->
+  <div role="buton">Fake button</div>
+  <span aria-lable="Close">x</span>
+  <section aria-labelledby="does-not-exist">Section</section>
+  <div aria-hidden="true"><a href="/hidden">Hidden link</a></div>
+  <div role="checkbox" tabindex="0">Accept terms</div>
+  <button><svg width="16" height="16"></svg></button>
+
+  <form>
+    <!-- Expect 4.1.2: field with no label at all -->
+    <input type="text" name="search">
+
+    <!-- Expect 3.3.2: field only labelled by placeholder -->
+    <input type="text" name="nickname_field" placeholder="Nickname">
+
+    <!-- Expect 1.3.5: personal fields with missing / invalid autocomplete -->
+    <label for="email">Email</label>
+    <input id="email" type="email">
+    <label for="phone">Phone</label>
+    <input id="phone" type="text" name="phone" autocomplete="phone-number">
+
+    <!-- Expect 3.3.8: paste blocked on the password field -->
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password">
+    <button type="submit">Log in</button>
+  </form>
+
+  <script>
+    // Blocks pasting into the password field (a common bad practice).
+    document.getElementById('pw').addEventListener('paste', event => event.preventDefault());
+  </script>
+</body>
+</html>

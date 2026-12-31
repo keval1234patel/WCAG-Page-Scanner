@@ -1,0 +1,34 @@
+<!-- The saved user flows, each with a Run button. -->
+<section class="flow-list card border-0 shadow-sm p-4" aria-labelledby="flows-heading">
+  <h2 id="flows-heading" class="h5 mb-1">User flows</h2>
+  <p class="text-muted small mb-3">
+    Flows open menus, dialogs and form steps, then scan them. Add flows as JSON files in
+    <code>scanner-api/flows/</code>. Flows really click, so run them on a test account.
+  </p>
+  <ul class="list-unstyled mb-0">
+    @for (flow of flows; track flow.name) {
+      <li class="flow-row d-flex flex-wrap justify-content-between align-items-center gap-2 py-2">
+        <div class="text-break">
+          <span class="fw-semibold">{{ flow.name }}</span>
+          @if (flow.error) {
+            <span class="d-block small flow-error">This flow file has a problem: {{ flow.error }}</span>
+          } @else {
+            <span class="d-block small text-muted">
+              {{ flow.description || flow.startUrl }} · {{ flow.steps }} steps, {{ flow.scans }} scans
+              @if (flow.session) { · session {{ flow.session }} }
+            </span>
+          }
+        </div>
+        <button type="button" class="btn btn-outline-primary btn-sm"
+                [disabled]="isBusy || !!flow.error" (click)="runRequested.emit(flow.name)">
+          @if (runningFlowName === flow.name) {
+            <span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>
+            Running…
+          } @else {
+            Run<span class="visually-hidden"> flow {{ flow.name }}</span>
+          }
+        </button>
+      </li>
+    }
+  </ul>
+</section>

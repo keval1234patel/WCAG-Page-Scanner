@@ -1,0 +1,72 @@
+// =====================================================================
+// styles.scss — global styles and the colour palette for the whole app.
+// =====================================================================
+
+// Material Design / Google-brand palette.
+:root {
+  --color-primary:       #1A73E8;  /* Google Blue — main actions, links, buttons */
+  --color-primary-light: #E8F0FE;  /* Light blue — backgrounds, cards */
+  --color-secondary:     #34A853;  /* Google Green — success, positive states */
+  --color-warning:       #FBBC04;  /* Google Yellow — warnings, highlights */
+  --color-danger:        #EA4335;  /* Google Red — errors, destructive actions */
+  --color-dark:          #202124;  /* Near-black — headings, primary text */
+  --color-muted:         #5F6368;  /* Grey — secondary text, placeholders */
+  --color-surface:       #F8F9FA;  /* Off-white — page background */
+  --color-white:         #FFFFFF;  /* White — cards, modals */
+
+  // Darker "text" shades of the same colours. The bright brand red,
+  // yellow and green are below 4.5:1 on white, so small text in those
+  // colours would fail WCAG 1.4.3 — the very rule this app checks.
+  --color-primary-text:  #1967D2;  /* Blue 700 — about 5.3:1 on white */
+  --color-danger-text:   #B3261E;  /* Red 800 — about 6.5:1 on light red */
+  --color-warning-text:  #7A4F00;  /* Dark amber — about 6.6:1 on light yellow */
+  --color-success-text:  #137333;  /* Green 800 — about 6:1 on white */
+
+  // Light tints used as backgrounds behind those text colours.
+  --color-danger-light:  #FCE8E6;  /* Red 50 */
+  --color-warning-light: #FEF7E0;  /* Yellow 50 */
+
+  // Point Bootstrap's own variables at our palette.
+  --bs-body-bg: var(--color-surface);
+  --bs-body-color: var(--color-dark);
+  --bs-link-color: var(--color-primary-text);
+  --bs-link-color-rgb: 25, 103, 210;
+  --bs-secondary-color: var(--color-muted);
+  --bs-font-sans-serif: 'Google Sans', Roboto, 'Segoe UI', Arial, sans-serif;
+}
+
+// Bootstrap's "text-muted" uses a lighter grey; ours meets 4.5:1.
+.text-muted {
+  color: var(--color-muted) !important;
+}
+
+// Primary buttons in Google Blue instead of Bootstrap's default blue.
+.btn-primary {
+  --bs-btn-bg: var(--color-primary);
+  --bs-btn-border-color: var(--color-primary);
+  --bs-btn-hover-bg: var(--color-primary-text);
+  --bs-btn-hover-border-color: var(--color-primary-text);
+  --bs-btn-disabled-bg: var(--color-primary);
+  --bs-btn-disabled-border-color: var(--color-primary);
+}
+
+// Outline buttons (the filter toggles) in the same blue.
+.btn-outline-primary {
+  --bs-btn-color: var(--color-primary-text);
+  --bs-btn-border-color: var(--color-primary);
+  --bs-btn-hover-bg: var(--color-primary);
+  --bs-btn-hover-border-color: var(--color-primary);
+  --bs-btn-active-bg: var(--color-primary);
+  --bs-btn-active-border-color: var(--color-primary);
+}
+
+// A strong, consistent keyboard focus ring everywhere (WCAG 2.4.7).
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+.btn-check:focus-visible + .btn {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+  box-shadow: none;
+}

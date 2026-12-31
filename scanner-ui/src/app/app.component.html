@@ -1,0 +1,59 @@
+<!-- Skip link: lets keyboard users jump past the header (WCAG 2.4.1). -->
+<a class="skip-link" href="#main-content">Skip to main content</a>
+
+<!-- Page header with the app name. -->
+<header class="app-header py-4 mb-4">
+  <div class="container">
+    <h1 class="h3 mb-1">WCAG Page Scanner</h1>
+    <p class="mb-0 header-subtitle">Find accessibility problems on any web page.</p>
+  </div>
+</header>
+
+<main id="main-content" class="container pb-5" tabindex="-1">
+  <!-- The URL form. Events go up to startScan(), state comes down. -->
+  <app-scan-form [isScanning]="isScanning" [samples]="samples" [sessions]="sessions" (scanRequested)="startScan($event)" />
+
+  <!-- Saved user flows (only shown when scanner-api/flows/ has some). -->
+  @if (flows.length > 0) {
+    <div class="mt-4">
+      <app-flow-list [flows]="flows" [runningFlowName]="runningFlowName" [isBusy]="isScanning" (runRequested)="runFlow($event)" />
+    </div>
+  }
+
+  <!-- Hidden status line for screen readers: announces start and end of scans. -->
+  <p class="visually-hidden" role="status" aria-live="polite">{{ statusMessage }}</p>
+
+  <!-- Error box when the scan failed. -->
+  @if (errorMessage) {
+    <div class="alert alert-danger mt-4" role="alert">
+      <strong>{{ errorTitle }}</strong> {{ errorMessage }}
+    </div>
+  }
+
+  <!-- A whole-site scan: progress, top rules and the list of pages. -->
+  @if (crawl) {
+    <div class="mt-4">
+      <app-crawl-results [crawl]="crawl" [isStopping]="isStoppingCrawl"
+                         [selectedScanNumber]="report ? report.scanNumber : null"
+                         (stopRequested)="stopCrawl()" (pageSelected)="openSavedScan($event)" />
+    </div>
+  }
+
+  <!-- The result of a user flow: steps, keyboard checks and scanned states. -->
+  @if (flowRun) {
+    <div class="mt-4">
+      <app-flow-results [run]="flowRun" [selectedScanNumber]="report ? report.scanNumber : null"
+                        (scanSelected)="openSavedScan($event)" />
+    </div>
+  }
+
+  <!-- The results of one page, once a report has arrived. -->
+  @if (report) {
+    <div class="mt-4" [class.results-stale]="(isScanning && !crawl && !runningFlowName) || isLoadingPage">
+      <app-scan-summary [report]="report" [isExporting]="isExporting" (exportPdfRequested)="exportPdf()" />
+      <div class="mt-4">
+        <app-findings-list [findings]="report.findings" />
+      </div>
+    </div>
+  }
+</main>

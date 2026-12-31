@@ -1,0 +1,119 @@
+<!-- The list of problems, grouped by WCAG rule. -->
+<section class="findings" aria-labelledby="findings-heading">
+  <div class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-3">
+    <div>
+      <h2 id="findings-heading" class="h4 mb-1">Problems found</h2>
+      <!-- aria-live: screen readers announce the new count when filters change. -->
+      <p class="text-muted small mb-0" aria-live="polite">
+        Showing {{ visibleCount }} of {{ findings.length }}
+      </p>
+    </div>
+
+    <!-- Filters. A <fieldset> + <legend> gives the radio group a name. -->
+    <div class="d-flex flex-wrap gap-3 align-items-end">
+      <fieldset class="filter-group">
+        <legend class="small fw-semibold mb-1">Show</legend>
+        <div class="btn-group" role="group">
+          <input type="radio" class="btn-check" name="typeFilter" id="type-all" value="all"
+                 [(ngModel)]="typeFilter" (ngModelChange)="applyFilters()">
+          <label class="btn btn-outline-primary btn-sm" for="type-all">All</label>
+
+          <input type="radio" class="btn-check" name="typeFilter" id="type-error" value="error"
+                 [(ngModel)]="typeFilter" (ngModelChange)="applyFilters()">
+          <label class="btn btn-outline-primary btn-sm" for="type-error">Errors</label>
+
+          <input type="radio" class="btn-check" name="typeFilter" id="type-warning" value="warning"
+                 [(ngModel)]="typeFilter" (ngModelChange)="applyFilters()">
+          <label class="btn btn-outline-primary btn-sm" for="type-warning">To review</label>
+        </div>
+      </fieldset>
+
+      <div>
+        <label for="level-filter" class="form-label small fw-semibold mb-1">Level</label>
+        <select id="level-filter" class="form-select form-select-sm" [(ngModel)]="levelFilter" (ngModelChange)="applyFilters()">
+          <option value="all">All levels</option>
+          <option value="A">A only</option>
+          <option value="AA">AA only</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- Nothing to show: either a clean page or filters that hide everything. -->
+  @if (visibleGroups.length === 0) {
+    <div class="empty-state card border-0 p-4 text-center">
+      @if (findings.length === 0) {
+        <p class="mb-0"><strong>No problems found by the automated checks.</strong>
+          Remember to also test by hand.</p>
+      } @else {
+        <p class="mb-0">No problems match these filters.</p>
+      }
+    </div>
+  }
+
+  <!-- One collapsible block per rule. <details>/<summary> is built into
+       HTML, works with the keyboard and screen readers, and needs no JS. -->
+  @for (group of visibleGroups; track group.rule.id) {
+    <details class="rule-group card border-0 shadow-sm mb-3" [open]="shouldOpenGroup()">
+      <summary class="rule-summary p-3 d-flex flex-wrap align-items-center gap-2">
+        <span class="rule-id">{{ group.rule.id }}</span>
+        <span class="rule-name fw-semibold">{{ group.rule.name }}</span>
+        <span class="badge level-badge">Level {{ group.rule.level }}</span>
+        <span class="ms-auto d-flex gap-2">
+          @if (group.errorCount > 0) {
+            <span class="badge badge-error">{{ group.errorCount }} {{ group.errorCount === 1 ? 'error' : 'errors' }}</span>
+          }
+          @if (group.warningCount > 0) {
+            <span class="badge badge-warning">{{ group.warningCount }} to review</span>
+          }
+        </span>
+      </summary>
+
+      <div class="px-3 pb-3">
+        <!-- What the rule means, in plain language, with the official link. -->
+        <p class="rule-description small mb-3">
+          {{ group.rule.description }}
+          @if (group.rule.understandingUrl) {
+            <a [href]="group.rule.understandingUrl" target="_blank" rel="noopener">
+              Understanding {{ group.rule.id }}<span class="visually-hidden"> (opens in a new tab)</span>
+            </a>
+          }
+        </p>
+
+        <!-- Each problem for this rule. -->
+        <ul class="list-unstyled mb-0">
+          @for (finding of group.findings; track finding.id) {
+            <li class="finding" [class.finding-error]="finding.type === 'error'" [class.finding-warning]="finding.type === 'warning'">
+              <p class="mb-2">
+                <span class="badge me-2" [class.badge-error]="finding.type === 'error'" [class.badge-warning]="finding.type === 'warning'">
+                  {{ finding.type === 'error' ? 'Error' : 'Review' }}
+                </span>
+                {{ finding.message }}
+                @if (finding.relatedRuleIds.length > 0) {
+                  <span class="text-muted small"> (also {{ finding.relatedRuleIds.join(', ') }})</span>
+                }
+              </p>
+
+              <!-- Where the element is: selector + copy button. -->
+              @if (finding.selector) {
+                <div class="d-flex align-items-center gap-2 mb-2">
+                  <code class="selector text-break">{{ finding.selector }}</code>
+                  <button type="button" class="btn btn-light btn-sm copy-button" (click)="copySelector(finding)"
+                          [attr.aria-label]="'Copy selector of finding ' + finding.id">
+                    {{ copiedFindingId === finding.id ? 'Copied' : 'Copy' }}
+                  </button>
+                </div>
+              }
+
+              <!-- The element's HTML. Angular's {{ }} shows it as text,
+                   so the snippet can never run as code on our page. -->
+              @if (finding.snippet) {
+                <pre class="snippet mb-0"><code>{{ finding.snippet }}</code></pre>
+              }
+            </li>
+          }
+        </ul>
+      </div>
+    </details>
+  }
+</section>

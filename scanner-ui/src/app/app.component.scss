@@ -1,0 +1,39 @@
+// Styles for the root component (header, skip link, page layout).
+
+// Blue header bar with white text (white on #1A73E8 is about 4.5:1).
+.app-header {
+  background: var(--color-primary);
+  color: var(--color-white);
+}
+
+// The subtitle: plain white, slightly smaller.
+.header-subtitle {
+  color: var(--color-white);
+  opacity: 1;
+}
+
+// Skip link: hidden above the page until it gets keyboard focus.
+.skip-link {
+  position: absolute;
+  top: -100px;
+  left: 1rem;
+  z-index: 1000;
+  padding: 0.5rem 1rem;
+  background: var(--color-white);
+  color: var(--color-primary-text);
+  border-radius: 0 0 6px 6px;
+
+  &:focus {
+    top: 0; // slide into view when focused
+  }
+}
+
+// Old results fade while a new scan runs, so it is clear they are outdated.
+.results-stale {
+  opacity: 0.5;
+}
+
+// The main area receives focus from the skip link; no ring needed there.
+main:focus {
+  outline: none;
+}

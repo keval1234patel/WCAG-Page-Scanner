@@ -1,0 +1,73 @@
+# ============================================================
+# WCAG Page Scanner - files that must NOT be pushed to git
+# (scanner-api/ and scanner-ui/ also have their own .gitignore)
+# ============================================================
+
+# ---------- Secrets and logins (never commit these) ----------
+# Saved logins (cookies, localStorage): they work like keys to the accounts
+sessions/
+# Environment files with passwords, keys or settings of one computer
+.env
+.env.*
+# An example file without real values may be shared
+!.env.example
+# Private keys and certificates
+*.pem
+*.key
+*.pfx
+*.p12
+
+# ---------- Scanner output (created again by each scan) ----------
+# May contain page content and pictures from private, logged-in pages
+/scan-results/
+/fix-reports/
+/scan-out.txt
+
+# ---------- Installed packages (restore with "npm install") ----------
+node_modules/
+
+# ---------- Build output and caches ----------
+/scanner-ui/dist/
+/scanner-ui/out-tsc/
+.angular/
+.sass-cache/
+.npm/
+.eslintcache
+*.tsbuildinfo
+
+# ---------- Test coverage ----------
+coverage/
+.nyc_output/
+
+# ---------- Logs and temporary files ----------
+*.log
+logs/
+*.pid
+*.tmp
+*.bak
+*.swp
+
+# ---------- Editors ----------
+# Root only: scanner-ui/.gitignore keeps that folder's shared VS Code settings
+/.vscode/
+.idea/
+.vs/
+.history/
+*.code-workspace
+
+# ---------- Claude Code ----------
+# Personal settings only: .claude/agents/ is part of the project and is committed
+.claude/settings.local.json
+.claude/worktrees/
+CLAUDE.local.md
+
+# ---------- Operating system files ----------
+# Windows
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.lnk
+# macOS
+.DS_Store
+._*

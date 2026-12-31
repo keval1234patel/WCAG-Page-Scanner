@@ -1,0 +1,100 @@
+<!-- The URL form. (ngSubmit) runs submitScan() on button click or Enter. -->
+<form class="scan-form card border-0 shadow-sm p-4" (ngSubmit)="submitScan()" novalidate>
+  <!-- A real <label> linked to the input with for/id: the scanner itself
+       checks for this (rule 4.1.2), so our own page must do it right. -->
+  <label for="scan-url" class="form-label fw-semibold">Page address</label>
+
+  <!-- Bootstrap "input-group": the input and the button sit side by side. -->
+  <div class="input-group input-group-lg">
+    <input
+      id="scan-url"
+      name="url"
+      type="url"
+      class="form-control"
+      placeholder="https://example.com"
+      autocomplete="url"
+      [(ngModel)]="url"
+      [disabled]="isScanning"
+      [attr.aria-invalid]="validationMessage ? 'true' : null"
+      aria-describedby="scan-url-help"
+    />
+    <button type="submit" class="btn btn-primary px-4" [disabled]="isScanning">
+      <!-- Show a spinner while scanning; aria-hidden because the text
+           next to it already says what is happening. -->
+      @if (isScanning) {
+        <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+        Scanning…
+      } @else if (crawlSite) {
+        Scan site
+      } @else {
+        Scan page
+      }
+    </button>
+  </div>
+
+  <!-- Saved logins: only shown when "npm run login" has saved at least one.
+       A real <label> again, linked with for/id (WCAG 1.3.1 / 4.1.2). -->
+  @if (sessions.length > 0) {
+    <div class="session-row mt-3">
+      <label for="scan-session" class="form-label fw-semibold mb-1">Log in with</label>
+      <select id="scan-session" name="session" class="form-select" [(ngModel)]="sessionName"
+              [disabled]="isScanning" aria-describedby="scan-session-help">
+        <option value="">No login (public page)</option>
+        @for (session of sessions; track session.name) {
+          <option [value]="session.name">{{ session.name }} ({{ session.domains.join(', ') || 'no cookies' }})</option>
+        }
+      </select>
+      <p id="scan-session-help" class="form-text mt-1 mb-0">
+        Saved with <code>npm run login</code> in scanner-api. If a scan says the session has expired, run it again.
+      </p>
+    </div>
+  }
+
+  <!-- Whole-site option. A real checkbox with its own label (WCAG 1.3.1). -->
+  <div class="crawl-row mt-3">
+    <div class="form-check">
+      <input id="crawl-site" name="crawlSite" type="checkbox" class="form-check-input"
+             [(ngModel)]="crawlSite" [disabled]="isScanning" aria-describedby="crawl-site-help">
+      <label for="crawl-site" class="form-check-label fw-semibold">Scan the whole site (follow links from this page)</label>
+    </div>
+    <p id="crawl-site-help" class="form-text mt-1 mb-0">
+      Only plain links on the same site are opened. Buttons and forms are never used, and links such as
+      log out, delete or cancel are skipped.
+    </p>
+    @if (crawlSite) {
+      <div class="d-flex flex-wrap gap-3 mt-2">
+        <div>
+          <label for="crawl-max-pages" class="form-label small mb-1">Most pages</label>
+          <input id="crawl-max-pages" name="maxPages" type="number" min="1" max="500" class="form-control form-control-sm limit-input"
+                 [(ngModel)]="maxPages" [disabled]="isScanning">
+        </div>
+        <div>
+          <label for="crawl-max-depth" class="form-label small mb-1">Link depth</label>
+          <input id="crawl-max-depth" name="maxDepth" type="number" min="0" max="10" class="form-control form-control-sm limit-input"
+                 [(ngModel)]="maxDepth" [disabled]="isScanning">
+        </div>
+      </div>
+    }
+  </div>
+
+  <!-- Help text, or the validation message when the input is empty. -->
+  @if (validationMessage) {
+    <p id="scan-url-help" class="validation-message mt-2 mb-0" role="alert">{{ validationMessage }}</p>
+  } @else {
+    <p id="scan-url-help" class="form-text mt-2 mb-0">
+      The page is opened in a hidden Chrome window and checked against 14 WCAG 2.2 (level AA) checks.
+    </p>
+  }
+
+  <!-- One-click examples, handy for trying the tool out. -->
+  @if (samples.length > 0) {
+    <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+      <span class="text-muted small">Try:</span>
+      @for (sample of samples; track sample.url) {
+        <button type="button" class="btn btn-sample btn-sm" [disabled]="isScanning" (click)="scanSample(sample)">
+          {{ sample.label }}
+        </button>
+      }
+    </div>
+  }
+</form>

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- Demo "delete account": pretends to delete the account and ends the login. The crawler must NEVER open this page
+     (it matches the "delete" safety rule). If it did, the following pages
+     would redirect to login.html and the crawl would stop as "expired". -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Account deleted – Demo app</title>
+  <script>
+    document.cookie = 'demo_session=; path=/; max-age=0';
+    localStorage.removeItem('demo_token');
+    location.replace('login.html');
+  </script>
+</head>
+<body><main><h1>Account deleted</h1></main></body>
+</html>
