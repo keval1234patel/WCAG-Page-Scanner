@@ -36,6 +36,9 @@ npm run scan -- https://www.gov.uk --json
 npm run scan -- https://myapp.com/account --session myapp   # logged in, see below
 ```
 
+A page gets 30 seconds to load. If its content is ready by then but adverts or trackers are still loading,
+the scan continues and the report has a note about it. If the content itself is not ready, the scan stops with an error.
+
 ## Pages that need a login (saved sessions)
 
 Log in once by hand, then scan logged-in pages as often as you like.

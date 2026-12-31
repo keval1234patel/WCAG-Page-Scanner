@@ -33,7 +33,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   openTab, normaliseUrl, checkCurrentPage, enrichFindings, summariseFindings, isSamePage,
-  UserInputError, SessionExpiredError, VIEWPORT, PAGE_LOAD_TIMEOUT_MS, SETTLE_DELAY_MS
+  UserInputError, SessionExpiredError, VIEWPORT, openAddressInTab
 } = require('./scanner');
 const { saveScan, RESULTS_FOLDER } = require('./scan-store');
 
@@ -197,15 +197,17 @@ function isShownInPage(element) {
 }
 
 // Opens a page and waits for it to settle, like the scanner does.
-async function openAddress(page, url, session) {
-  const response = await page.goto(url, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
-  await new Promise(resolve => setTimeout(resolve, SETTLE_DELAY_MS));
+// Keeps the HTTP status and any loading note in context, for the next scans.
+async function openAddress(page, url, context) {
+  const { session } = context;
+  const { response, note } = await openAddressInTab(page, url);
   // Sent to the login page = the saved login has run out.
   if (session && session.loginUrl && isSamePage(page.url(), session.loginUrl) && !isSamePage(url, session.loginUrl)) {
     throw new SessionExpiredError('Session "' + session.name + '" has expired: the page redirected to the login page. ' +
       'Log in again with: npm run login -- ' + session.loginUrl + ' --name ' + session.name);
   }
-  return response ? response.status() : null;
+  context.httpStatus = response ? response.status() : null;
+  context.loadNote = note;
 }
 
 // Checks the page as it is now and saves the result as a normal scan.
@@ -217,7 +219,7 @@ async function scanCurrentState(page, step, context) {
   }
   const pageResult = await checkCurrentPage(page);
   let rawFindings = pageResult.findings;
-  const notes = [...pageResult.notes];
+  const notes = [...(context.loadNote ? [context.loadNote] : []), ...pageResult.notes];
 
   if (step.scope) {
     // Keep a finding only if its element is inside the scope element.
@@ -268,7 +270,7 @@ async function doStep(page, step, context) {
   switch (step.action) {
     case 'goto': {
       const url = normaliseUrl(new URL(step.url, page.url()).href);
-      context.httpStatus = await openAddress(page, url, context.session);
+      await openAddress(page, url, context);
       return {};
     }
     case 'click':
@@ -387,7 +389,7 @@ async function runFlow(flow, options = {}) {
   try {
     await page.setViewport(VIEWPORT);
     await page.setBypassCSP(true); // the checks must be able to run (see scanner.js)
-    context.httpStatus = await openAddress(page, normaliseUrl(flow.startUrl), session);
+    await openAddress(page, normaliseUrl(flow.startUrl), context);
 
     for (let index = 0; index < flow.steps.length; index++) {
       const entry = run.steps[index];

@@ -15,7 +15,7 @@
 // =====================================================================
 const fs = require('fs');
 const path = require('path');
-const { scanPage, closeBrowser, openTab, VIEWPORT, PAGE_LOAD_TIMEOUT_MS, SETTLE_DELAY_MS } = require('./scanner');
+const { scanPage, closeBrowser, openTab, openAddressInTab, VIEWPORT } = require('./scanner');
 const { saveScan, loadScan, listScans } = require('./scan-store');
 
 // Most findings examined in one go, so one command stays quick.
@@ -160,8 +160,8 @@ async function runLook(scanNumber, ids) {
   const { page } = await openTab(report.session && report.session.name);
   if (report.session) console.log('Using saved session "' + report.session.name + '"');
   await page.setViewport(VIEWPORT);
-  await page.goto(report.finalUrl, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
-  await new Promise(resolve => setTimeout(resolve, SETTLE_DELAY_MS));
+  const { note } = await openAddressInTab(page, report.finalUrl);
+  if (note) console.log('NOTE: ' + note);
   await page.keyboard.press('Tab'); // keyboard mode, the same as the scanner
 
   for (const id of ids) {

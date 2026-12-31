@@ -24,7 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const {
-  closeBrowser, openTab, VIEWPORT, PAGE_LOAD_TIMEOUT_MS, SETTLE_DELAY_MS, BROWSER_CHECKS_SOURCE
+  closeBrowser, openTab, openAddressInTab, VIEWPORT, BROWSER_CHECKS_SOURCE
 } = require('./scanner');
 const { FOCUS_SETTLE_MS, getPictureArea, readVisibleBox } = require('./inspect');
 const { loadScan } = require('./scan-store');
@@ -289,8 +289,8 @@ async function main() {
     const { page } = await openTab(report.session && report.session.name);
     await page.setViewport(VIEWPORT);
     await page.setBypassCSP(true);
-    await page.goto(report.finalUrl, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
-    await new Promise(resolve => setTimeout(resolve, SETTLE_DELAY_MS));
+    const { note } = await openAddressInTab(page, report.finalUrl);
+    if (note) console.log('NOTE: ' + note);
     await page.keyboard.press('Tab');
     await page.evaluate('window.applyFixInPage = ' + applyFixInPage.toString());
 

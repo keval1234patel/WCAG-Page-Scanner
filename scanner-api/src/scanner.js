@@ -191,6 +191,53 @@ async function openTab(sessionName, sharedSession) {
   }
 }
 
+// -------------------------------------------------------------------
+// Opening an address
+// -------------------------------------------------------------------
+
+// True when the server answered "look at another address" (HTTP 3xx).
+function isRedirect(answer) {
+  return answer.status() >= 300 && answer.status() < 400;
+}
+
+// Opens an address and waits until the page has loaded, plus a little time
+// for late scripts. Used by the scanner, flows, inspect.js and fix-report.js.
+//
+// Adverts and trackers sometimes never finish, so the "load" event never
+// comes. If the page's own HTML is complete when the time is up, we carry on
+// and return a note about it. If the HTML is not complete, this throws.
+// Returns { response, note }; note is null when the page loaded normally.
+async function openAddressInTab(page, url) {
+  let response = null; // the answer for the page itself (after redirects)
+
+  // Only the page itself counts, not images, scripts or frames inside it.
+  const isMainPage = request => request.isNavigationRequest() && request.frame() === page.mainFrame();
+  // A new address is being opened (also after a redirect): forget the old answer.
+  const onRequest = request => { if (isMainPage(request)) response = null; };
+  // A redirect (3xx) is not the page yet, so only a final answer is kept.
+  const onResponse = answer => { if (isMainPage(answer.request()) && !isRedirect(answer)) response = answer; };
+
+  page.on('request', onRequest);
+  page.on('response', onResponse);
+  let note = null;
+  try {
+    response = await page.goto(url, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
+  } catch (error) {
+    // Anything but "HTML is there, extras are still loading" is a real failure.
+    // Without an answer the tab may still show the previous page, so that fails too.
+    if (!(error instanceof puppeteer.TimeoutError) || !response) throw error;
+    const readyState = await page.evaluate(() => document.readyState).catch(() => 'loading');
+    if (readyState === 'loading') throw error; // the HTML itself is not complete
+    note = 'The page was still loading after ' + PAGE_LOAD_TIMEOUT_MS / 1000 + ' seconds (often adverts or trackers that never finish). ' +
+      'It was checked as it was at that moment, so some late content may be missing.';
+  } finally {
+    page.off('request', onRequest);
+    page.off('response', onResponse);
+  }
+  await new Promise(resolve => setTimeout(resolve, SETTLE_DELAY_MS));
+  return { response, note };
+}
+
 // Reads every link on the page that a crawler may follow: plain links
 // only (never buttons or forms), and not links that download a file.
 // Runs inside the page.
@@ -286,16 +333,15 @@ async function scanPage(rawUrl, options = {}) {
     // The checks must run, so we ask Chrome to ignore that policy.
     await page.setBypassCSP(true);
 
-    // Open the page. If it never goes fully quiet (e.g. live chat
-    // widgets), "load" is enough; we then wait a little for late scripts.
+    // Open the page and wait for it. loadNote says if it never finished loading.
     let response;
+    let loadNote;
     try {
-      response = await page.goto(url, { waitUntil: 'load', timeout: PAGE_LOAD_TIMEOUT_MS });
+      ({ response, note: loadNote } = await openAddressInTab(page, url));
     } catch (error) {
       // Typical causes: no internet, wrong address, site too slow.
       throw new UserInputError('Could not open the page: ' + error.message);
     }
-    await new Promise(resolve => setTimeout(resolve, SETTLE_DELAY_MS));
 
     // An error page (404, 500…) would be scanned instead of the real page.
     const httpStatus = response ? response.status() : null;
@@ -330,7 +376,7 @@ async function scanPage(rawUrl, options = {}) {
       session: session ? { name: session.name, savedAt: session.savedAt } : null,
       summary: summariseFindings(findings),
       checksRun: pageResult.checksRun,
-      notes: [...sessionNotes, ...pageResult.notes],
+      notes: [...sessionNotes, ...(loadNote ? [loadNote] : []), ...pageResult.notes],
       findings,
       ...(links ? { links } : {})
     };
@@ -344,5 +390,5 @@ async function scanPage(rawUrl, options = {}) {
 module.exports = {
   scanPage, closeBrowser, UserInputError, SessionExpiredError, getBrowser, openTab, openSessionContext,
   findBrowserExecutable, normaliseUrl, checkCurrentPage, enrichFindings, summariseFindings, isSamePage,
-  VIEWPORT, PAGE_LOAD_TIMEOUT_MS, SETTLE_DELAY_MS, BROWSER_CHECKS_SOURCE
+  openAddressInTab, VIEWPORT, BROWSER_CHECKS_SOURCE
 };
