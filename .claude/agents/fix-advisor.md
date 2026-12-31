@@ -67,6 +67,9 @@ that a beginner can understand and copy. You test every fix before you suggest i
      or a visible design change) or `large` (a part of the page must be rebuilt).
    - `who`: a list with `developer`, `designer` (the look changes in a way they must approve)
      and/or `content` (someone must write or confirm text).
+   No problems: if the scan has 0 findings, only run `node src/fix-report.js <scan>`. If
+   `review.md` has no REAL findings, write an empty list `[]` to `fixes.json` first. Both
+   create `no-problems-report.pdf`. Never empty the list to skip a problem you cannot fix.
 5. If a fix is not marked WORKS, correct it in `fixes.json` and run the command again.
    Stop after 3 tries and report honestly what still does not work.
 

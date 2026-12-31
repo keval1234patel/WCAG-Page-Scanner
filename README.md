@@ -189,6 +189,7 @@ scan-results/
         fix-report.html   report with before and after pictures
         fix-report.pdf    the same report as a PDF (both end with the entire page before and after)
         manager-report.pdf  only the one-page summary for managers
+        no-problems-report.pdf  instead of the reports above, when there is nothing to fix
   _index/                 finds the folder of a scan number (do not edit)
   _crawls/                whole-site scans: one summary file per crawl
   _flows/                 user flow results (and a picture when a step failed)
@@ -206,7 +207,7 @@ For example: *Use the false-alarm-checker agent on scan 102*.
 | Agent | What it does | Uses |
 |---|---|---|
 | `false-alarm-checker` | Decides which scan findings are real | `scanner-api/src/inspect.js` |
-| `fix-advisor` | Tests fixes for real findings and writes the client report, `fix-report.html` and `fix-report.pdf`, with pictures, and `manager-report.pdf`, a one-page summary for managers | `scanner-api/src/fix-report.js` |
+| `fix-advisor` | Tests fixes for real findings and writes the client report, `fix-report.html` and `fix-report.pdf`, with pictures, and `manager-report.pdf`, a one-page summary for managers. Without confirmed problems: `no-problems-report.pdf` | `scanner-api/src/fix-report.js` |
 
 ### Levels in the client report
 

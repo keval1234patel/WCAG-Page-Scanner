@@ -7,6 +7,7 @@
 //   2. a table of all problems, and what the report covers
 //   3. one section per problem, with pictures and the code to change
 //   4. the entire page before and after the changes
+// A page without problems gets a one-page report instead (renderNoProblemsPage).
 // Part 1 is also made as a report of its own, for managers who want one page.
 // The client does not know our tools, so the text has no scan numbers,
 // finding ids or agent names.
@@ -60,6 +61,26 @@ const KIND_BY_RULE = {
   '3.3.2': 'Missing or unclear names',
   '3.3.8': 'Forms hard to fill in',
   '4.1.2': 'Missing or unclear names'
+};
+
+// What each check means in plain words, for the "No problems found" report.
+// The keys are the names in browser-checks.js. A name that is not listed here
+// is shown as it is, without the rule numbers.
+const PLAIN_CHECK_NAMES = {
+  'Images have text alternatives (1.1.1)': 'Images have a description',
+  'Form fields have labels (1.3.1, 3.3.2, 4.1.2)': 'Form fields have a name',
+  'Text colour contrast (1.4.3)': 'Text is easy to see on its background',
+  'Zoom is not blocked (1.4.4)': 'Visitors can zoom in',
+  'Page has a title (2.4.2)': 'The page has a title',
+  'Links have meaningful text (2.4.4)': 'Links say where they go',
+  'Keyboard focus is visible (2.4.7)': 'Keyboard users can see where they are',
+  'Targets are large enough (2.5.8)': 'Buttons and links are large enough to tap',
+  'Visible label is in the name (2.5.3)': 'Voice control can use the visible names',
+  'Page language is set (3.1.1)': 'The page language is set',
+  'Personal fields use autocomplete (1.3.5)': 'Browsers can fill in personal details',
+  'Heading structure (1.3.1)': 'Headings have a clear structure',
+  'ARIA is valid and controls have names (4.1.2)': 'Buttons and controls have a name',
+  'Login fields allow paste (3.3.8)': 'Passwords can be pasted'
 };
 
 // How many problems the manager page lists under "Fix these first".
@@ -159,12 +180,20 @@ function renderPicture(picture, label, title) {
     escapeHtml(label + ' the change: ' + title) + '" src="data:image/png;base64,' + picture.framed.toString('base64') + '"></figure>';
 }
 
+// Who notices a change that cannot be seen in the pictures. The purpose of
+// a form field (1.3.5) is read by browsers too, not only by screen readers.
+function describeInvisibleChange(ruleId) {
+  return ruleId === '1.3.5'
+    ? 'The difference is for browsers and assistive tools: they no longer have to guess what the box is for.'
+    : 'The difference is for people who use a screen reader.';
+}
+
 // The pictures of one problem. One is enough when the change is not visible.
-function renderPictures({ before, after }, title) {
+function renderPictures({ before, after }, title, ruleId) {
   if (!before || !before.picture) return '';
   if (!after.picture || before.picture.plain.equals(after.picture.plain)) {
     return '<div class="row">' + renderPicture(before.picture, 'Now', title) + '</div>' +
-      '<p class="muted">It looks the same after the change. The difference is for people who use a screen reader.</p>';
+      '<p class="muted">It looks the same after the change. ' + describeInvisibleChange(ruleId) + '</p>';
   }
   return '<div class="row">' + renderPicture(before.picture, 'Before', title) + renderPicture(after.picture, 'After', title) + '</div>';
 }
@@ -278,6 +307,15 @@ function renderProblemCards(top, topIssues, total) {
     '<ol class="cards">' + cards.join('') + '</ol>';
 }
 
+// Explains how the issues become problems to fix. "Same cause" is only true when
+// there are fewer problems than issues.
+function describeProblemCount(issueCount, problemCount) {
+  const problemText = '<strong>' + countOf(problemCount, 'problem') + '</strong>';
+  if (problemCount === 1) return (issueCount === 1 ? 'There is ' : 'They have the same cause, so there is only ') + problemText + ' to fix.';
+  if (problemCount === issueCount) return 'Each one is a separate problem to fix.';
+  return 'Many of them have the same cause, so there are only ' + problemText + ' to fix.';
+}
+
 // Page 1: everything a manager needs to decide, without any code.
 // isAlone = this page is sent without the pages for the developer.
 function renderManagerSummary(problems, recheck, isAlone) {
@@ -288,7 +326,7 @@ function renderManagerSummary(problems, recheck, isAlone) {
     '<tr class="' + severity + '"><td>' + (index + 1) + '</td><td>' + renderSeverity(severity) + '</td><td><strong>' + escapeHtml(fix.problem) + '</strong><br>' +
     escapeHtml(fix.why) + '</td><td>' + describeEffort(fix) + '<br><small>' + describePeople(fix) + '</small></td></tr>');
   return '<p>We checked one page of your website. We found <strong>' + countOf(total, 'issue') + '</strong> that can make it hard to read or use for people with disabilities. ' +
-    'Many of them have the same cause, so there are only <strong>' + countOf(problems.length, 'problem') + '</strong> to fix.</p>' +
+    describeProblemCount(total, problems.length) + '</p>' +
     renderCounts(problems) +
     (isAlone ? renderProblemCards(top, topIssues, total) :
     '<h2>Fix these first' + (top.length < problems.length ? ' (they cover ' + topIssues + ' of the ' + total + ' issues)' : '') + '</h2>' +
@@ -318,11 +356,11 @@ function renderSummaryTable(problems) {
 function renderScope(report, problems) {
   // Items the scanner could not decide and that are not in this report as a problem.
   const reportedIds = new Set(problems.flatMap(({ fix }) => [fix.id, ...(fix.sameAs || [])]));
-  const undecided = report.findings.filter(finding => finding.type === 'warning' && !reportedIds.has(finding.id)).length;
+  const undecided = report.undecidedCount ?? report.findings.filter(finding => finding.type === 'warning' && !reportedIds.has(finding.id)).length;
   return '<h2>About this report</h2><ul>' +
     '<li>It covers one page, as it was on the date above, checked against ' + escapeHtml(report.standard) + ' level ' + escapeHtml(report.targetLevel) + '.</li>' +
     '<li>The changes were tried on a temporary copy. Your website was not changed.</li>' +
-    (undecided ? '<li>' + countOf(undecided, 'more item') + ' need a check by a person, for example text on top of a picture. ' +
+    (undecided ? '<li>' + countOf(undecided, 'more item') + (undecided === 1 ? ' needs' : ' need') + ' a check by a person, for example text on top of a picture. ' +
       'They are not counted above.</li>' : '') +
     '<li>The page can have other accessibility problems that are not listed here. This is not a full audit or a legal statement of compliance.</li>' +
     '<li>The levels Major, Medium and Minor are our advice on what to fix first. They are not part of WCAG.</li></ul>';
@@ -337,7 +375,7 @@ function renderProblem({ fix, finding, outcome, severity, levels, places }, inde
   return '<section class="problem"><h2>' + (index + 1) + '. ' + escapeHtml(fix.problem) + '</h2>' +
     '<p>' + renderSeverity(severity) + ' ' + countOf(places, 'issue') + (describeLevels(levels) ? ' (' + describeLevels(levels) + ')' : '') + ' · WCAG ' + escapeHtml(finding.ruleId + ' ' + finding.rule.name) + '</p>' +
     '<p><strong>Why it matters:</strong> ' + escapeHtml(fix.why) + '</p>' +
-    renderPictures(outcome, fix.problem) +
+    renderPictures(outcome, fix.problem, finding.ruleId) +
     (places > 1 ? '<p class="muted">This problem is in ' + places + ' places on the page. One of them is shown here.</p>' : '') + spoken +
     renderCode('HTML now', shortenHtml(before ? before.html : finding.snippet)) +
     renderCode('HTML after the change', shortenHtml(newHtml)) +
@@ -375,6 +413,34 @@ function renderDeveloperPages(report, problems, wholePage) {
 // Builds the report page. With managerOnly it has just the one-page summary.
 function renderReportPage(report, results, wholePage, recheck, managerOnly = false) {
   const problems = prepareProblems(report, results);
+  return renderPage(report, '<section class="manager' + (managerOnly ? ' alone' : '') + '">' + renderManagerSummary(problems, recheck, managerOnly) + '</section>' +
+    (managerOnly ? '' : renderDeveloperPages(report, problems, wholePage)));
+}
+
+// Builds the one-page report for a page without confirmed problems.
+// picture = JPEG of the top of the page, or null.
+function renderNoProblemsPage(report, picture) {
+  const nameOf = ({ label }) => escapeHtml(PLAIN_CHECK_NAMES[label] || label.replace(/ \([\d., ]+\)$/, ''));
+  const done = report.checksRun.filter(check => check.status === 'done');
+  const failed = report.checksRun.filter(check => check.status !== 'done');
+  const undecided = report.undecidedCount ?? report.findings.filter(finding => finding.type === 'warning').length;
+  return renderPage(report, '<section class="manager alone">' +
+    '<div class="clean"><strong>No problems found</strong>We checked one page of your website in ' + countOf(done.length, 'area') + ' and found nothing that needs to be fixed.</div>' +
+    (picture ? '<h2>The page we checked</h2><img class="page-top" alt="The top of the page we checked" src="data:image/jpeg;base64,' + picture.toString('base64') + '">' : '') +
+    '<h2>What we checked</h2><ul class="checked">' + done.map(check => '<li>' + nameOf(check) + '</li>').join('') + '</ul>' +
+    '<p class="muted">A tick means that we found no problem there. It is also shown when the page has no such part, for example no password field.</p>' +
+    '<h2>Good to know</h2><ul>' +
+    (failed.length ? '<li><strong>Not checked, because of a technical problem:</strong> ' + failed.map(nameOf).join(', ') + '.</li>' : '') +
+    (undecided ? '<li>' + countOf(undecided, 'item') + ' could still need a check by a person, for example text on top of a picture.</li>' : '') +
+    '<li>We checked the page as it looks when it opens. Parts that open after a click, such as closed sections and menus, were not checked.</li>' +
+    (report.notes || []).map(note => '<li>' + escapeHtml(note) + '</li>').join('') +
+    '<li>The areas above are only a part of ' + escapeHtml(report.standard) + ' level ' + escapeHtml(report.targetLevel) + '. This is not a full audit or a legal statement of compliance.</li></ul>' +
+    '<h2>Next steps</h2><ol><li>Check your other important pages, such as contact, login and payment.</li><li>Check this page again after larger changes.</li></ol>' +
+    '<p class="contact"><strong>Contact:</strong> <span class="blank"></span></p></section>');
+}
+
+// The frame around every report: the styles, the title and the date.
+function renderPage(report, content) {
   const siteName = new URL(report.finalUrl).host;
   const date = new Date(report.scannedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
   return `<!DOCTYPE html>
@@ -387,7 +453,7 @@ function renderReportPage(report, results, wholePage, recheck, managerOnly = fal
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
 <style>
   /* Project colours (Material palette); the red is dark enough for white text */
-  :root { --color-primary: #1A73E8; --color-dark: #202124; --color-muted: #5F6368; --color-surface: #F1F3F4; --color-white: #FFFFFF; --color-line: #BDC1C6;
+  :root { --color-primary: #1A73E8; --color-good: #137333; --color-dark: #202124; --color-muted: #5F6368; --color-surface: #F1F3F4; --color-white: #FFFFFF; --color-line: #BDC1C6;
     --color-major: #C5221F; --color-major-light: #FCE8E6; --color-medium: #FBBC04; --color-medium-light: #FEF7E0; }
   body { background: var(--color-white); color: var(--color-dark); font-family: Arial, sans-serif; }
   h1 { font-size: 2rem; } h2 { font-size: 1.3rem; margin-top: 1.5rem; } h3 { font-size: 1rem; margin-top: 1rem; }
@@ -423,6 +489,10 @@ function renderReportPage(report, results, wholePage, recheck, managerOnly = fal
   .card-row .empty { display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--color-surface); color: var(--color-muted); font-size: 11px; }
   .card-row .text { flex: 1; } .card-row .text > strong { font-size: 1.1em; } .card-row .text > strong::before { content: counter(card) ". "; }
   .card-row .places { flex: 0 0 60px; text-align: center; } .card-row .places strong { display: block; font-size: 1.9em; line-height: 1; }
+  /* "No problems found" report: green box, picture of the page and list with ticks */
+  .clean { background: var(--color-good); color: var(--color-white); border-radius: 6px; padding: 14px 18px; margin: 1rem 0; } .clean strong { display: block; font-size: 1.9em; line-height: 1.3; }
+  .page-top { width: 62%; border: 1px solid var(--color-line); border-radius: 4px; }
+  .checked { list-style: none; padding: 0; columns: 2; } .checked li { margin-bottom: 4px; break-inside: avoid; } .checked li::before { content: "✓"; color: var(--color-good); font-weight: bold; margin-right: 8px; }
   /* Bar chart: one colour, because the names and numbers already say everything */
   .chart { list-style: none; padding: 0; margin: 0; } .chart li { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
   .chart .kind { flex: 0 0 48%; } .chart .track { flex: 1; } .chart .bar { display: block; height: 12px; min-width: 3px; border-radius: 0 4px 4px 0; background: var(--color-primary); }
@@ -460,13 +530,10 @@ function renderReportPage(report, results, wholePage, recheck, managerOnly = fal
 <main class="container py-4">
 <h1>Accessibility report</h1>
 <p><strong>${escapeHtml(siteName)}</strong> · Page: ${escapeHtml(report.finalUrl)} · Date: ${escapeHtml(date)}</p>
-<section class="manager${managerOnly ? ' alone' : ''}">
-${renderManagerSummary(problems, recheck, managerOnly)}
-</section>
-${managerOnly ? '' : renderDeveloperPages(report, problems, wholePage)}
+${content}
 </main>
 </body>
 </html>`;
 }
 
-module.exports = { renderReportPage, getSeverity, EFFORTS, PEOPLE };
+module.exports = { renderReportPage, renderNoProblemsPage, getSeverity, EFFORTS, PEOPLE };

@@ -13,6 +13,8 @@
 // The fixes are read from fixes.json in the folder of that scan, and
 // fix-report.html is written next to it, with the same report as fix-report.pdf.
 // manager-report.pdf has only its first page, for managers.
+// Without problems it writes no-problems-report.pdf instead: when the scan found
+// nothing, or when a review found only false alarms and fixes.json is an empty list.
 // fixes.json is a JSON list. Each fix looks like this:
 //   {
 //     "id": 3,                          finding id from the scan
@@ -37,10 +39,17 @@ const {
 const { FOCUS_SETTLE_MS, getPictureArea, readVisibleBox } = require('./inspect');
 const { loadScan } = require('./scan-store');
 const { printHtmlToPdf } = require('./pdf-report');
-const { renderReportPage, EFFORTS, PEOPLE } = require('./report-page');
+const { renderReportPage, renderNoProblemsPage, EFFORTS, PEOPLE } = require('./report-page');
 
 // Most fixes tried in one report, so it stays quick and readable.
 const MAX_FIXES = 20;
+
+// A page with fewer words is probably not the real page, but for example an
+// error or an "are you a robot?" page. It must not get a "No problems" report.
+const MIN_PAGE_WORDS = 30;
+
+// The first HTTP status that means an error, e.g. 404 (not found).
+const FIRST_ERROR_STATUS = 400;
 
 // The focus rule: its pictures must be taken while the element has focus.
 const FOCUS_RULE_ID = '2.4.7';
@@ -97,6 +106,17 @@ function readFixes(report, fixesFile) {
     usedIds.add(id);
   }
   return fixes;
+}
+
+// How many findings a person still has to check, from the totals in review.md,
+// e.g. "50 findings: 2 real, 48 false alarms, 0 need a human". The last total
+// counts, because a later check can be added below the first one. Returns null
+// without a review: the report then counts everything the scanner was unsure of.
+function readUndecidedCount(folder) {
+  const reviewFile = path.join(folder, 'review.md');
+  if (!fs.existsSync(reviewFile)) return null;
+  const totals = [...fs.readFileSync(reviewFile, 'utf8').matchAll(/(\d+) needs? a human/gi)];
+  return totals.length > 0 ? Number(totals[totals.length - 1][1]) : null;
 }
 
 // ---------------------------------------------------------------------
@@ -177,6 +197,57 @@ function widenPictureArea(area) {
   return { x: Math.max(0, Math.min(x, VIEWPORT.width - width)), y: Math.max(0, y), width, height };
 }
 
+// Remembers which parts of the menus are shown before anything was tested, so
+// hideOverlays can recognise a menu that our own focus check opened.
+async function rememberOpenMenus(page) {
+  await page.evaluate(() => {
+    window.menuPartsShownAtStart = new Set(Array.from(document.querySelectorAll('nav *, header *, [role="menu"]'))
+      .filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+  });
+}
+
+// Makes everything see-through that lies on top of the page and is not part of
+// it: cookie boxes, chat buttons, and menus opened by our focus check. A bar at
+// the very top stays, because that is the normal header of many sites. Nothing
+// is hidden that contains one of the given elements, or lies inside one.
+// Returns what was changed, for showOverlays.
+async function hideOverlays(page, handles) {
+  return page.evaluateHandle((...targets) => {
+    const MAX_TOP_BAR_SHARE = 1 / 3; // a taller element at the top is a pop-up, not a header
+    const canSee = element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const isTarget = element => targets.some(target => element.contains(target) || target.contains(element));
+    const startParts = window.menuPartsShownAtStart;
+    const overlays = Array.from(document.querySelectorAll('body *')).filter(element => {
+      const { position } = getComputedStyle(element);
+      if ((position !== 'fixed' && position !== 'absolute') || !canSee(element) || isTarget(element)) return false;
+      if (position === 'fixed') {
+        const box = element.getBoundingClientRect();
+        return box.top > 0 || box.height > window.innerHeight * MAX_TOP_BAR_SHARE;
+      }
+      return Boolean(startParts) && !startParts.has(element) && element.matches('nav *, header *, [role="menu"]');
+    });
+    // See-through instead of removed, so nothing on the page moves.
+    const changes = [];
+    for (const element of overlays) {
+      for (const [name, value] of [['transition', 'none'], ['opacity', '0']]) {
+        changes.push({ element, name, value: element.style.getPropertyValue(name), priority: element.style.getPropertyPriority(name) });
+        element.style.setProperty(name, value, 'important');
+      }
+    }
+    return changes;
+  }, ...handles);
+}
+
+// Shows everything again that hideOverlays made see-through.
+async function showOverlays(changes) {
+  await changes.evaluate(list => {
+    for (const { element, name, value, priority } of list) {
+      if (value) element.style.setProperty(name, value, priority);
+      else element.style.removeProperty(name);
+    }
+  });
+}
+
 // Takes a picture of the element with a coloured frame around it.
 // Also returns a picture without the frame, used to spot visible changes.
 async function takePicture(page, handle, frameColour, withFocus) {
@@ -189,11 +260,16 @@ async function takePicture(page, handle, frameColour, withFocus) {
   if (!area) return null; // the element takes up no space, so there is nothing to show
   const clip = widenPictureArea(area);
 
-  const plain = Buffer.from(await page.screenshot({ clip }));
-  const frame = await addFrame(page, await handle.evaluate(readVisibleBox), frameColour);
-  const framed = Buffer.from(await page.screenshot({ clip }));
-  await frame.evaluate(div => div.remove());
-  return { plain, framed };
+  const hidden = await hideOverlays(page, [handle]);
+  try {
+    const plain = Buffer.from(await page.screenshot({ clip }));
+    const frame = await addFrame(page, await handle.evaluate(readVisibleBox), frameColour);
+    const framed = Buffer.from(await page.screenshot({ clip }));
+    await frame.evaluate(div => div.remove());
+    return { plain, framed };
+  } finally {
+    await showOverlays(hidden); // the checks must see the page as it really is
+  }
 }
 
 // Scrolls down the whole page once, because many sites only load a picture
@@ -308,6 +384,7 @@ async function takeStablePicture(page, options) {
 async function takeWholePagePicture(page, handles, frameColour) {
   const frames = [];
   let covers = null;
+  let hidden = null;
   try {
     await page.evaluate(() => {
       if (document.activeElement) document.activeElement.blur();
@@ -315,6 +392,7 @@ async function takeWholePagePicture(page, handles, frameColour) {
     });
     await restoreSliders(page);
     await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
+    hidden = await hideOverlays(page, handles);
     covers = await coverEmbeddedContent(page);
     for (const handle of handles) {
       const isShown = await handle.evaluate(element => element.isConnected && element.getBoundingClientRect().width > 0);
@@ -334,6 +412,7 @@ async function takeWholePagePicture(page, handles, frameColour) {
   } finally {
     for (const frame of frames) await frame.evaluate(div => div.remove()).catch(() => {});
     if (covers) await covers.evaluate(boxes => boxes.forEach(box => box.remove())).catch(() => {});
+    if (hidden) await showOverlays(hidden).catch(() => {});
   }
 }
 
@@ -384,6 +463,46 @@ async function tryFix(page, handle, fix, finding) {
 }
 
 // ---------------------------------------------------------------------
+// A page without problems
+// ---------------------------------------------------------------------
+
+// Says if there is nothing to fix: the scan found nothing, or a person or
+// agent reviewed the findings (review.md) and left the list of fixes empty.
+function hasNoProblems(report, folder) {
+  if (report.findings.length === 0) return true;
+  const fixesFile = path.join(folder, 'fixes.json');
+  if (!fs.existsSync(fixesFile)) return false;
+  const fixes = JSON.parse(fs.readFileSync(fixesFile, 'utf8'));
+  if (!Array.isArray(fixes) || fixes.length > 0) return false;
+  if (!fs.existsSync(path.join(folder, 'review.md'))) {
+    throw new Error('fixes.json is empty, but nobody reviewed the ' + report.findings.length + ' findings yet (review.md is missing).');
+  }
+  return true;
+}
+
+// Writes the one-page "No problems found" report. Stops when there is a sign
+// that the scan did not see the real page, because then "no problems" is wrong.
+async function writeNoProblemsReport(report, folder) {
+  if (report.httpStatus >= FIRST_ERROR_STATUS) throw new Error('The website answered with error ' + report.httpStatus + ', so the real page was not checked.');
+  if (!report.checksRun.some(check => check.status === 'done')) throw new Error('None of the checks could run on this page.');
+
+  const { page } = await openTab(report.session && report.session.name);
+  await page.setViewport(VIEWPORT);
+  await page.setBypassCSP(true);
+  await openAddressInTab(page, report.finalUrl);
+  const wordCount = await page.evaluate(() => document.body.innerText.split(/\s+/).filter(Boolean).length);
+  if (wordCount < MIN_PAGE_WORDS) throw new Error('The page has only ' + wordCount + ' words. It may be an error or a robot check: look at it before you report "no problems".');
+  if (report.requestedUrl && report.requestedUrl !== report.finalUrl) console.log('NOTE: the website sent us from ' + report.requestedUrl + ' to ' + report.finalUrl + '. Check that this is the page you wanted.');
+
+  await new Promise(resolve => setTimeout(resolve, SLIDE_SETTLE_MS)); // late pictures and fonts
+  await coverEmbeddedContent(page);
+  const picture = Buffer.from(await page.screenshot({ type: 'jpeg', quality: PAGE_PICTURE_QUALITY }));
+  const pdfPath = path.join(folder, 'no-problems-report.pdf');
+  const hasPdf = await savePdf(renderNoProblemsPage(report, picture), '', pdfPath);
+  console.log('No confirmed problems on ' + report.finalUrl + (hasPdf ? '\nPDF: ' + pdfPath : ''));
+}
+
+// ---------------------------------------------------------------------
 // The main job
 // ---------------------------------------------------------------------
 
@@ -429,6 +548,11 @@ async function main() {
     const scanNumber = process.argv[2];
     if (!scanNumber) throw new Error('Usage: node src/fix-report.js <scan number>');
     const { report, folder } = loadScan(scanNumber);
+    report.undecidedCount = readUndecidedCount(folder);
+    if (hasNoProblems(report, folder)) {
+      await writeNoProblemsReport(report, folder);
+      return;
+    }
     const fixes = readFixes(report, path.join(folder, 'fixes.json'));
 
     // Open the page the same way as the scanner does, logged in again
@@ -451,6 +575,7 @@ async function main() {
     // The entire page before any fix, with a frame around each problem.
     await loadLatePictures(page);
     await stopSliders(page).catch(error => console.log('WARNING: moving sliders were not stopped (' + error.message + ').'));
+    await rememberOpenMenus(page);
     const wholePage = { before: await takeWholePagePicture(page, jobs.map(job => job.handle).filter(Boolean), COLOUR_BEFORE) };
 
     const reportedBefore = await listReportedProblems(page);
