@@ -34,6 +34,9 @@ that a beginner can understand and copy. You test every fix before you suggest i
        "problem": "The logo has no text alternative.",
        "why": "Blind visitors cannot tell what the image is.",
        "attributes": { "alt": "City Lights" },
+       "impact": "Blind visitors do not hear whose website this is.",
+       "effort": "small",
+       "who": ["developer", "content"],
        "check": "Confirm that this is the company name."
      }
    ]
@@ -52,9 +55,18 @@ that a beginner can understand and copy. You test every fix before you suggest i
    The report goes straight to the client. In `problem`, `why` and `check`:
    - Write short, plain sentences for someone who is not a developer.
    - `problem` is also the title: at most 12 words, and different for each entry.
+   - `why`: at most 25 words, or the manager page does not fit on one page.
+     Write "may not be able to", not "cannot", unless it is true for everyone it describes.
    - Do not mention finding ids, scan numbers, the scanner, agents or file names.
    - Use `check` only for something the client must confirm.
    The report adds the level (Major, Medium, Minor) and the counts by itself.
+
+   Page 1 of the report is a summary for managers. For every entry, also give:
+   - `impact`: the effect on visitors in one short sentence of at most 12 words.
+   - `effort`: `small` (a simple change in one place), `moderate` (more than one place, a script,
+     or a visible design change) or `large` (a part of the page must be rebuilt).
+   - `who`: a list with `developer`, `designer` (the look changes in a way they must approve)
+     and/or `content` (someone must write or confirm text).
 5. If a fix is not marked WORKS, correct it in `fixes.json` and run the command again.
    Stop after 3 tries and report honestly what still does not work.
 
@@ -63,6 +75,8 @@ that a beginner can understand and copy. You test every fix before you suggest i
 - Change as little as possible, and keep the page's look and wording.
 - Use normal HTML before ARIA: a real `<button>` or `<label>`, not a `<div>` with roles.
 - Decorative images get `alt=""`, not a description.
+- A fix must not move or cover other content. After a size or spacing fix, open the report
+  pictures and check this yourself: WORKS only means that the scanner no longer complains.
 - For contrast, use the nearest colour that passes, not black by default.
 - If you had to guess a meaning, such as a name or a label, say so in `check`.
 
@@ -85,5 +99,5 @@ Keep it short and in plain English:
 
 Then:
 - **Please check**: anything a person must confirm.
-- **Report with pictures**: the full paths of the report and the PDF that `fix-report.js` printed.
+- **Report with pictures**: the full paths of the report, the PDF and the manager PDF that `fix-report.js` printed.
   If it printed a warning instead of a PDF path, say so.

@@ -11,7 +11,9 @@
 //   node src/fix-report.js 102      tries the fixes for scan 102
 //
 // The fixes are read from fixes.json in the folder of that scan, and
-// fix-report.html is written next to it, with the same report as fix-report.pdf. fixes.json is a JSON list. Each fix looks like this:
+// fix-report.html is written next to it, with the same report as fix-report.pdf.
+// manager-report.pdf has only its first page, for managers.
+// fixes.json is a JSON list. Each fix looks like this:
 //   {
 //     "id": 3,                          finding id from the scan
 //     "sameAs": [4, 5],                 other findings with the same fix (optional)
@@ -20,6 +22,9 @@
 //     "fixedHtml": "<button>…</button>",  replacement for the whole element    } one or more
 //     "css": ".note { color: #333 }",     style rules to add                   }
 //     "check": "..."                    what a person should confirm (optional)
+//     "impact": "...",                  the effect in one short line, for the cards of the manager report (optional)
+//     "effort": "small",                small, moderate or large (optional)
+//     "who": ["developer"],             developer, designer and/or content (optional)
 //     "measured": { "3": [2.5, 4.5] }   contrast measured by hand, and the value needed, per finding id:
 //                                       only for text the scanner could not measure (optional)
 //   }
@@ -32,7 +37,7 @@ const {
 const { FOCUS_SETTLE_MS, getPictureArea, readVisibleBox } = require('./inspect');
 const { loadScan } = require('./scan-store');
 const { printHtmlToPdf } = require('./pdf-report');
-const { renderReportPage } = require('./report-page');
+const { renderReportPage, EFFORTS, PEOPLE } = require('./report-page');
 
 // Most fixes tried in one report, so it stays quick and readable.
 const MAX_FIXES = 20;
@@ -57,6 +62,12 @@ const SCROLL_PAUSE_MS = 150;
 const MIN_PICTURE_WIDTH_PX = 320;
 const MIN_PICTURE_HEIGHT_PX = 120;
 
+// Most times one strip of the page is pictured while waiting for it to be complete.
+const MAX_PICTURE_TRIES = 4;
+
+// Time for a slide that is moving to reach its place.
+const SLIDE_SETTLE_MS = 1500;
+
 // Frame colours in the pictures (red = problem, green = fixed).
 const COLOUR_BEFORE = '#EA4335';
 const COLOUR_AFTER = '#34A853';
@@ -74,6 +85,9 @@ function readFixes(report, fixesFile) {
   for (const fix of fixes) {
     if (!report.findings.some(finding => finding.id === fix.id)) throw new Error('No finding with id ' + fix.id + ' in scan ' + report.scanNumber + '.');
     if (!fix.attributes && !fix.fixedHtml && !fix.css) throw new Error('Fix ' + fix.id + ' needs attributes, fixedHtml or css.');
+    // A typing mistake here would leave a hole on the manager page.
+    if (fix.effort && !Object.hasOwn(EFFORTS, fix.effort)) throw new Error('Fix ' + fix.id + ': effort must be one of ' + Object.keys(EFFORTS).join(', ') + '.');
+    if (fix.who && !(Array.isArray(fix.who) && fix.who.every(key => Object.hasOwn(PEOPLE, key)))) throw new Error('Fix ' + fix.id + ': who must be a list with ' + Object.keys(PEOPLE).join(', ') + '.');
   }
   // The report counts every id, so each one must exist and be listed once.
   const usedIds = new Set();
@@ -197,23 +211,34 @@ async function loadLatePictures(page) {
 // Stops sliders, so the before and after pictures show the same slide.
 // Without this, a fix can look wrong only because another slide is shown.
 async function stopSliders(page) {
+  // First stop the automatic movement of Swiper, a popular slider, and let a
+  // slide that is moving right now arrive. Stopping halfway leaves empty places.
   await page.evaluate(() => {
-    // Most sliders move on a timer: cancel every timer the page has started.
+    for (const { swiper } of document.querySelectorAll('.swiper, .swiper-container')) {
+      if (swiper && swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop();
+    }
+  });
+  await new Promise(resolve => setTimeout(resolve, SLIDE_SETTLE_MS));
+
+  await page.evaluate(() => {
+    // Other sliders move on a timer: cancel every timer the page has started.
     // Timer numbers count up, so the newest number tells us where to stop.
     const newestTimer = setTimeout(() => {}, 0);
     for (let id = 1; id <= newestTimer; id++) clearTimeout(id); // also cancels setInterval
-    // Swiper, a popular slider, needs its own stop. It also jumps to a slide
-    // that gets focus, which our focus check does, so both directions are locked.
+    // Swiper also jumps to a slide that gets focus, which our focus check does.
+    // Its functions that move slides are replaced by one that does nothing.
+    const MOVING_FUNCTIONS = ['slideTo', 'slideToLoop', 'slideNext', 'slidePrev', 'slideReset', 'slideToClosest', 'loopFix', 'setTranslate', 'translateTo'];
     for (const { swiper } of document.querySelectorAll('.swiper, .swiper-container')) {
       if (!swiper) continue;
-      if (swiper.autoplay && swiper.autoplay.stop) swiper.autoplay.stop();
-      swiper.allowSlideNext = false;
-      swiper.allowSlidePrev = false;
+      for (const name of MOVING_FUNCTIONS) swiper[name] = () => swiper;
     }
     // Remember how far every sideways-scrolling area is scrolled right now.
     window.savedSidewaysScroll = Array.from(document.querySelectorAll('body *'))
       .filter(element => element.scrollWidth > element.clientWidth)
       .map(element => ({ element, left: element.scrollLeft }));
+    // Remember the order of the slides, and how far Swiper has moved the row.
+    window.savedSlideRows = Array.from(document.querySelectorAll('.swiper-wrapper'))
+      .map(row => ({ row, slides: Array.from(row.children), transform: row.style.transform }));
   });
 }
 
@@ -221,10 +246,59 @@ async function stopSliders(page) {
 // into view when something in it gets focus, which our focus check does.
 async function restoreSliders(page) {
   await page.evaluate(() => {
+    for (const { row, slides, transform } of window.savedSlideRows || []) {
+      const isReordered = slides.some((slide, index) => row.children[index] !== slide);
+      if (isReordered) row.append(...slides);
+      row.style.transitionDuration = '0ms'; // jump back, do not slide back
+      row.style.transform = transform;
+    }
     for (const { element, left } of window.savedSidewaysScroll || []) {
       if (element.scrollLeft !== left) element.scrollTo({ left, behavior: 'instant' });
     }
   });
+}
+
+// Covers content from other websites, mostly adverts, with grey boxes. Chrome
+// does not always draw it far down the page, so it could be missing in one of
+// the two pictures and make a fix look harmful. Returns the boxes, to remove them.
+async function coverEmbeddedContent(page) {
+  return page.evaluateHandle(() => {
+    const MIN_SIDE_PX = 20; // smaller frames are invisible helpers
+    const boxes = [];
+    for (const iframe of document.querySelectorAll('iframe')) {
+      // The site's own frames have an address on the same site. Adverts have an
+      // address elsewhere, or none: ad scripts often write into an empty frame.
+      const address = iframe.getAttribute('src');
+      const isOwnContent = Boolean(address) && new URL(address, document.baseURI).origin === window.location.origin;
+      const box = iframe.getBoundingClientRect();
+      const isShown = box.width >= MIN_SIDE_PX && box.height >= MIN_SIDE_PX &&
+        iframe.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      if (isOwnContent || !isShown) continue;
+      const div = document.createElement('div');
+      div.textContent = 'Advert or embedded content';
+      // One layer below the red and green frames, so those stay visible.
+      div.style.cssText = 'position:absolute;z-index:2147483646;box-sizing:border-box;display:flex;align-items:center;justify-content:center;' +
+        'overflow:hidden;background:#E8EAED;color:#3C4043;border:1px solid #BDC1C6;font:16px Arial,sans-serif;text-align:center' +
+        ';left:' + (box.x + window.scrollX) + 'px;top:' + (box.y + window.scrollY) + 'px;width:' + box.width + 'px;height:' + box.height + 'px';
+      document.documentElement.appendChild(div);
+      boxes.push(div);
+    }
+    return boxes;
+  });
+}
+
+// Takes a picture again until two in a row are the same. Chrome sometimes
+// needs a moment to draw pictures that are far down the page, and would
+// otherwise leave empty places in the report.
+async function takeStablePicture(page, options) {
+  let previous = Buffer.from(await page.screenshot(options));
+  for (let tries = 1; tries < MAX_PICTURE_TRIES; tries++) {
+    await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
+    const current = Buffer.from(await page.screenshot(options));
+    if (current.equals(previous)) return current;
+    previous = current;
+  }
+  return previous; // something keeps moving, such as an animated advert
 }
 
 // Takes a picture of the entire page, with a frame around the given elements.
@@ -233,6 +307,7 @@ async function restoreSliders(page) {
 // rest of the report is still useful without it.
 async function takeWholePagePicture(page, handles, frameColour) {
   const frames = [];
+  let covers = null;
   try {
     await page.evaluate(() => {
       if (document.activeElement) document.activeElement.blur();
@@ -240,6 +315,7 @@ async function takeWholePagePicture(page, handles, frameColour) {
     });
     await restoreSliders(page);
     await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
+    covers = await coverEmbeddedContent(page);
     for (const handle of handles) {
       const isShown = await handle.evaluate(element => element.isConnected && element.getBoundingClientRect().width > 0);
       if (isShown) frames.push(await addFrame(page, await handle.evaluate(readVisibleBox), frameColour));
@@ -249,7 +325,7 @@ async function takeWholePagePicture(page, handles, frameColour) {
     const strips = [];
     for (let y = 0; y < shownHeight; y += PAGE_STRIP_HEIGHT_PX) {
       const clip = { x: 0, y, width: VIEWPORT.width, height: Math.min(PAGE_STRIP_HEIGHT_PX, shownHeight - y) };
-      strips.push(Buffer.from(await page.screenshot({ clip, type: 'jpeg', quality: PAGE_PICTURE_QUALITY })));
+      strips.push(await takeStablePicture(page, { clip, type: 'jpeg', quality: PAGE_PICTURE_QUALITY }));
     }
     return { strips, isCut: pageHeight > shownHeight };
   } catch (error) {
@@ -257,6 +333,7 @@ async function takeWholePagePicture(page, handles, frameColour) {
     return null;
   } finally {
     for (const frame of frames) await frame.evaluate(div => div.remove()).catch(() => {});
+    if (covers) await covers.evaluate(boxes => boxes.forEach(box => box.remove())).catch(() => {});
   }
 }
 
@@ -310,11 +387,33 @@ async function tryFix(page, handle, fix, finding) {
 // The main job
 // ---------------------------------------------------------------------
 
+// Checks the whole page and returns what is reported now, as "rule selector".
+async function listReportedProblems(page) {
+  const { findings } = await page.evaluate(BROWSER_CHECKS_SOURCE);
+  return new Set(findings.map(finding => finding.ruleId + ' ' + finding.selector));
+}
+
+// Counts what happened to every issue in the report after all the changes.
+// An issue that was already missing before the changes proves nothing, so it
+// is counted as untested.
+function countRecheck(report, fixes, reportedBefore, reportedAfter) {
+  const recheck = { solved: 0, remaining: 0, untested: 0 };
+  for (const id of fixes.flatMap(fix => [fix.id, ...(fix.sameAs || [])])) {
+    const finding = report.findings.find(item => item.id === id);
+    const key = finding.ruleId + ' ' + finding.selector;
+    if (!reportedBefore.has(key)) recheck.untested++;
+    else if (reportedAfter.has(key)) recheck.remaining++;
+    else recheck.solved++;
+  }
+  return recheck;
+}
+
 // Saves the report as a PDF too, pictures included. Returns true if it worked.
 // The HTML report is already saved, so a PDF problem is only a warning.
-async function savePdf(html, report, pdfPath) {
+// headerText is repeated in small grey letters at the top of every page.
+async function savePdf(html, headerText, pdfPath) {
   try {
-    const pdfBytes = await printHtmlToPdf(html, 'Accessibility report · ' + new URL(report.finalUrl).host);
+    const pdfBytes = await printHtmlToPdf(html, headerText);
     fs.writeFileSync(pdfPath, pdfBytes);
     return true;
   } catch (error) {
@@ -354,6 +453,8 @@ async function main() {
     await stopSliders(page).catch(error => console.log('WARNING: moving sliders were not stopped (' + error.message + ').'));
     const wholePage = { before: await takeWholePagePicture(page, jobs.map(job => job.handle).filter(Boolean), COLOUR_BEFORE) };
 
+    const reportedBefore = await listReportedProblems(page);
+
     const results = [];
     for (const { fix, finding, handle } of jobs) {
       let outcome;
@@ -372,16 +473,26 @@ async function main() {
     for (const { fix, finding } of jobs.filter(job => job.finding.selector && !job.handle && job.fix.css)) {
       await page.addStyleTag({ content: fix.css }).catch(error => console.log('WARNING: the CSS for finding ' + finding.id + ' was not added (' + error.message + ').'));
     }
+    // All changes are on the page now: check every issue of the report again.
+    const recheck = countRecheck(report, fixes, reportedBefore, await listReportedProblems(page));
+    console.log('All fixes together: ' + recheck.solved + ' issues gone, ' + recheck.remaining + ' still reported, ' + recheck.untested + ' could not be tested.');
+
     const fixedElements = results.filter(({ outcome }) => outcome.status === 'WORKS' && outcome.fixedElement).map(({ outcome }) => outcome.fixedElement);
+    await loadLatePictures(page); // so Chrome has drawn the whole page again
     wholePage.after = await takeWholePagePicture(page, fixedElements, COLOUR_AFTER);
 
     // One report per scan: trying improved fixes replaces the earlier report.
     const reportPath = path.join(folder, 'fix-report.html');
-    const html = renderReportPage(report, results, wholePage);
+    const html = renderReportPage(report, results, wholePage, recheck);
     fs.writeFileSync(reportPath, html);
     const pdfPath = path.join(folder, 'fix-report.pdf');
-    const hasPdf = await savePdf(html, report, pdfPath);
-    console.log('\nPage: ' + report.finalUrl + '\nReport: ' + reportPath + (hasPdf ? '\nPDF: ' + pdfPath : ''));
+    const hasPdf = await savePdf(html, 'Accessibility report · ' + new URL(report.finalUrl).host, pdfPath);
+    // The one-page summary as a file of its own, for managers. It has no header
+    // text: on a single page that would only repeat the title.
+    const managerPdfPath = path.join(folder, 'manager-report.pdf');
+    const hasManagerPdf = await savePdf(renderReportPage(report, results, wholePage, recheck, true), '', managerPdfPath);
+    console.log('\nPage: ' + report.finalUrl + '\nReport: ' + reportPath + (hasPdf ? '\nPDF: ' + pdfPath : '') +
+      (hasManagerPdf ? '\nManager PDF: ' + managerPdfPath : ''));
   } catch (error) {
     console.error('Fix report failed: ' + error.message);
     process.exitCode = 1;
