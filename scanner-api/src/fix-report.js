@@ -13,6 +13,8 @@
 // The fixes are read from fixes.json in the folder of that scan, and
 // fix-report.html is written next to it, with the same report as fix-report.pdf.
 // manager-report.pdf has only its first page, for managers.
+// Problems inside a menu or popup (see states.js) are tested on a fresh page,
+// after repeating the steps that open it.
 // Without problems it writes no-problems-report.pdf instead: when the scan found
 // nothing, or when a review found only false alarms and fixes.json is an empty list.
 // fixes.json is a JSON list. Each fix looks like this:
@@ -23,6 +25,8 @@
 //     "attributes": { "alt": "Logo" },  attributes to set, null removes one   }
 //     "fixedHtml": "<button>…</button>",  replacement for the whole element    } one or more
 //     "css": ".note { color: #333 }",     style rules to add                   }
+//     "script": "document.…",             JavaScript to add, for keyboard problems
+//                                       that HTML and CSS cannot solve         }
 //     "check": "..."                    what a person should confirm (optional)
 //     "impact": "...",                  the effect in one short line, for the cards of the manager report (optional)
 //     "effort": "small",                small, moderate or large (optional)
@@ -34,10 +38,11 @@
 const fs = require('fs');
 const path = require('path');
 const {
-  closeBrowser, openTab, openAddressInTab, VIEWPORT, BROWSER_CHECKS_SOURCE
+  closeBrowser, openTab, openAddressInTab, checkCurrentPage, VIEWPORT, BROWSER_CHECKS_SOURCE
 } = require('./scanner');
 const { FOCUS_SETTLE_MS, getPictureArea, readVisibleBox } = require('./inspect');
 const { loadScan } = require('./scan-store');
+const { getState, openState, passesCheck } = require('./states');
 const { printHtmlToPdf } = require('./pdf-report');
 const { renderReportPage, renderNoProblemsPage, EFFORTS, PEOPLE } = require('./report-page');
 
@@ -71,6 +76,10 @@ const SCROLL_PAUSE_MS = 150;
 const MIN_PICTURE_WIDTH_PX = 320;
 const MIN_PICTURE_HEIGHT_PX = 120;
 
+// Smallest picture of a keyboard check: the popup and some of the page around it.
+const MIN_CHECK_PICTURE_WIDTH_PX = 640;
+const MIN_CHECK_PICTURE_HEIGHT_PX = 360;
+
 // Most times one strip of the page is pictured while waiting for it to be complete.
 const MAX_PICTURE_TRIES = 4;
 
@@ -93,7 +102,7 @@ function readFixes(report, fixesFile) {
   if (fixes.length > MAX_FIXES) throw new Error('At most ' + MAX_FIXES + ' fixes at a time.');
   for (const fix of fixes) {
     if (!report.findings.some(finding => finding.id === fix.id)) throw new Error('No finding with id ' + fix.id + ' in scan ' + report.scanNumber + '.');
-    if (!fix.attributes && !fix.fixedHtml && !fix.css) throw new Error('Fix ' + fix.id + ' needs attributes, fixedHtml or css.');
+    if (!fix.attributes && !fix.fixedHtml && !fix.css && !fix.script) throw new Error('Fix ' + fix.id + ' needs attributes, fixedHtml, css or script.');
     // A typing mistake here would leave a hole on the manager page.
     if (fix.effort && !Object.hasOwn(EFFORTS, fix.effort)) throw new Error('Fix ' + fix.id + ': effort must be one of ' + Object.keys(EFFORTS).join(', ') + '.');
     if (fix.who && !(Array.isArray(fix.who) && fix.who.every(key => Object.hasOwn(PEOPLE, key)))) throw new Error('Fix ' + fix.id + ': who must be a list with ' + Object.keys(PEOPLE).join(', ') + '.');
@@ -151,6 +160,11 @@ function applyFixInPage(element, fix) {
   return result;
 }
 
+// Runs the JavaScript of a fix, if it has any. A mistake in it gives an error here.
+async function runFixScript(page, fix) {
+  if (fix.script) await page.evaluate('(() => {\n' + fix.script + '\n})()');
+}
+
 // Runs inside the page: keeps only the findings about this element or
 // anything inside it.
 function keepFindingsForElement(element, findings) {
@@ -189,9 +203,9 @@ async function addFrame(page, box, colour) {
 }
 
 // Makes a small picture area larger on all sides, without leaving the page.
-function widenPictureArea(area) {
-  const width = Math.max(area.width, MIN_PICTURE_WIDTH_PX);
-  const height = Math.max(area.height, MIN_PICTURE_HEIGHT_PX);
+function widenPictureArea(area, minWidth = MIN_PICTURE_WIDTH_PX, minHeight = MIN_PICTURE_HEIGHT_PX) {
+  const width = Math.max(area.width, minWidth);
+  const height = Math.max(area.height, minHeight);
   const x = area.x - (width - area.width) / 2;
   const y = area.y - (height - area.height) / 2;
   return { x: Math.max(0, Math.min(x, VIEWPORT.width - width)), y: Math.max(0, y), width, height };
@@ -203,6 +217,15 @@ async function rememberOpenMenus(page) {
   await page.evaluate(() => {
     window.menuPartsShownAtStart = new Set(Array.from(document.querySelectorAll('nav *, header *, [role="menu"]'))
       .filter(element => element.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
+  });
+}
+
+// Remembers what floats over the page before a menu or popup is opened, such as
+// a cookie box, so hideOverlays does not hide the popup itself.
+async function rememberStartOverlays(page) {
+  await page.evaluate(() => {
+    window.overlaysShownAtStart = new Set(Array.from(document.querySelectorAll('body *'))
+      .filter(element => getComputedStyle(element).position === 'fixed' && element.checkVisibility({ opacityProperty: true, visibilityProperty: true })));
   });
 }
 
@@ -221,6 +244,8 @@ async function hideOverlays(page, handles) {
       const { position } = getComputedStyle(element);
       if ((position !== 'fixed' && position !== 'absolute') || !canSee(element) || isTarget(element)) return false;
       if (position === 'fixed') {
+        // With a popup open, only what was already there before is in the way.
+        if (window.overlaysShownAtStart && !window.overlaysShownAtStart.has(element)) return false;
         const box = element.getBoundingClientRect();
         return box.top > 0 || box.height > window.innerHeight * MAX_TOP_BAR_SHARE;
       }
@@ -437,15 +462,22 @@ async function tryFix(page, handle, fix, finding) {
   const withFocus = finding.ruleId === FOCUS_RULE_ID;
   const before = await recordState(page, handle, COLOUR_BEFORE, withFocus);
 
+  await runFixScript(page, fix);
   const result = handle
     ? await handle.evaluateHandle(applyFixInPage, fix)
     : await page.evaluateHandle(fixToApply => window.applyFixInPage(null, fixToApply), fix);
   const after = await recordState(page, handle ? result.asElement() : null, COLOUR_AFTER, withFocus);
 
-  // Worked = the same rule no longer complains here, and no other rule started to.
+  // fixedElement: the element after the fix, for the picture of the whole page.
+  return { ...judgeFix(finding.ruleId, before, after), before, after, fixedElement: handle ? result.asElement() : null };
+}
+
+// Compares the findings before and after a fix.
+// Worked = the same rule no longer complains here, and no other rule started to.
+function judgeFix(ruleId, before, after) {
   const rulesBefore = new Set(before.findings.map(item => item.ruleId));
   const newProblems = after.findings.filter(item => !rulesBefore.has(item.ruleId));
-  const countRule = state => state.findings.filter(item => item.ruleId === finding.ruleId).length;
+  const countRule = state => state.findings.filter(item => item.ruleId === ruleId).length;
   let status = 'WORKS';
   let detail = 'The scanner no longer reports this problem.';
   if (countRule(before) === 0) {
@@ -453,13 +485,181 @@ async function tryFix(page, handle, fix, finding) {
     detail = 'The scanner did not report this problem on the reopened page, so there was nothing to compare.';
   } else if (countRule(after) >= countRule(before)) {
     status = 'DOES NOT WORK';
-    detail = 'Still reported: ' + after.findings.find(item => item.ruleId === finding.ruleId).message;
+    detail = 'Still reported: ' + after.findings.find(item => item.ruleId === ruleId).message;
   } else if (newProblems.length > 0) {
     status = 'CAUSES A NEW PROBLEM';
     detail = newProblems.map(item => item.ruleId + ': ' + item.message).join(' ');
   }
-  // fixedElement: the element after the fix, for the picture of the whole page.
-  return { status, detail, before, after, fixedElement: handle ? result.asElement() : null };
+  return { status, detail };
+}
+
+// ---------------------------------------------------------------------
+// Trying a fix inside a menu or popup
+// ---------------------------------------------------------------------
+
+// Adds fixes to a fresh page: styles and scripts right away, and changes to an
+// element as soon as it exists. Returns a function that does the last ones
+// after the menu is open, because some elements are only made at that moment.
+function prepareFixes(page, jobs) {
+  const waiting = new Set();
+  const changeElements = async () => {
+    for (const job of [...waiting]) {
+      const handle = job.finding.selector ? await page.$(job.finding.selector) : null;
+      if (!handle) continue;
+      const changed = await handle.evaluateHandle(applyFixInPage, { attributes: job.fix.attributes, fixedHtml: job.fix.fixedHtml });
+      // A replaced element may no longer match the selector of the finding.
+      await changed.evaluate(element => { window.changedElement = element; });
+      waiting.delete(job);
+    }
+  };
+  return {
+    addEarly: async () => {
+      waiting.clear();
+      for (const job of jobs) {
+        if (job.fix.css) await page.addStyleTag({ content: job.fix.css });
+        await runFixScript(page, job.fix);
+        if (job.fix.attributes || job.fix.fixedHtml) waiting.add(job);
+      }
+      await changeElements();
+    },
+    addLate: changeElements
+  };
+}
+
+// Opens the menu or popup of a finding on a fresh page, with the given fixes.
+async function openStateWithFixes(page, session, state, jobs) {
+  const fixes = prepareFixes(page, jobs);
+  await openState(page, state, session, async () => {
+    await rememberStartOverlays(page);
+    await fixes.addEarly();
+  });
+  await fixes.addLate();
+}
+
+// The smallest area that contains both areas. One of them may be missing.
+function joinAreas(first, second) {
+  if (!first || !second) return first || second;
+  const x = Math.min(first.x, second.x);
+  const y = Math.min(first.y, second.y);
+  return {
+    x, y,
+    width: Math.max(first.x + first.width, second.x + second.width) - x,
+    height: Math.max(first.y + first.height, second.y + second.height) - y
+  };
+}
+
+// Takes a picture while a menu or popup is open. Nothing is clicked, unfocused
+// or scrolled further than needed, because that could close it.
+// For a keyboard check it shows the popup together with the element that has the
+// focus, with a frame around that one; otherwise a close-up of the element.
+async function takeStatePicture(page, finding, handle, frameColour) {
+  let target = handle;
+  if (finding.check && finding.check.action === 'expectFocusIn') {
+    const focused = (await page.evaluateHandle(() => (document.activeElement === document.body ? null : document.activeElement))).asElement();
+    target = focused || handle;
+  }
+  if (!finding.check && handle) {
+    await handle.evaluate(element => element.scrollIntoView({ block: 'nearest', behavior: 'instant' }));
+    if (finding.ruleId === FOCUS_RULE_ID) await handle.evaluate(element => element.focus({ preventScroll: true, focusVisible: true }));
+  }
+  await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
+  const area = target ? await getPictureArea(target) : null;
+  if (!area && !finding.check) return null; // nothing to show
+  // Chrome must not make the window larger for the picture: a menu can close then.
+  const options = { captureBeyondViewport: false }; // the whole screen, for example when the popup is closed
+  if (finding.check) {
+    const checkArea = joinAreas(area, handle ? await getPictureArea(handle) : null);
+    if (checkArea) options.clip = widenPictureArea(checkArea, MIN_CHECK_PICTURE_WIDTH_PX, MIN_CHECK_PICTURE_HEIGHT_PX);
+  } else {
+    options.clip = widenPictureArea(area);
+  }
+
+  const hidden = await hideOverlays(page, [handle, target].filter(Boolean));
+  try {
+    const plain = Buffer.from(await page.screenshot(options));
+    if (!area) return { plain, framed: plain }; // for example a popup that is closed now
+    const frame = await addFrame(page, await target.evaluate(readVisibleBox), frameColour);
+    const framed = Buffer.from(await page.screenshot(options));
+    await frame.evaluate(div => div.remove());
+    return { plain, framed };
+  } finally {
+    await showOverlays(hidden);
+  }
+}
+
+// Collects everything the report shows while the menu or popup is open.
+// allFindings is everything reported on the page at that moment.
+async function recordOpenState(page, finding, frameColour) {
+  // The check comes first: everything after it can move the focus.
+  const isFailing = finding.check ? !(await passesCheck(page, finding)) : false;
+  const handle = (await page.$(finding.selector)) || (await page.evaluateHandle(() => window.changedElement || null)).asElement();
+  const isShown = Boolean(handle) && await handle.evaluate(element => element.checkVisibility({ checkVisibilityCSS: true }));
+  const picture = await takeStatePicture(page, finding, handle, frameColour);
+  const html = handle ? await handle.evaluate(element => element.outerHTML) : '';
+  const announcement = handle && !finding.check ? await getAnnouncement(page, handle) : null;
+  const { findings: allFindings } = await checkCurrentPage(page);
+  const findings = handle ? await handle.evaluate(keepFindingsForElement, allFindings) : [];
+  // A failed keyboard check counts as a finding of its rule, like the others.
+  if (isFailing) findings.push({ ruleId: finding.ruleId, message: finding.message });
+  return { findings, allFindings, isFailing, isShown, html, announcement, picture };
+}
+
+// Tries one fix for a problem inside a menu or popup: once without the fix and
+// once with it, each time on a fresh page.
+async function tryStateFix(page, session, state, fix, finding) {
+  await openStateWithFixes(page, session, state, []);
+  const before = await recordOpenState(page, finding, COLOUR_BEFORE);
+  if (!before.html) return { status: 'NOT TESTED', detail: 'The page changed since the scan, so this element was not found.' };
+  let after;
+  try {
+    await openStateWithFixes(page, session, state, [{ fix, finding }]);
+    after = await recordOpenState(page, finding, COLOUR_AFTER);
+  } catch (error) {
+    return { status: 'DOES NOT WORK', detail: 'With this fix: ' + error.message, before, after: before };
+  }
+  // Something that does not open anymore has no problems either: that is not a fix.
+  const mustBeHidden = finding.check && finding.check.action === 'expectHidden';
+  if (before.isShown && !after.isShown && !mustBeHidden) {
+    return { status: 'DOES NOT WORK', detail: 'With this fix, this part is not shown anymore.', before, after };
+  }
+  return { ...judgeFix(finding.ruleId, before, after), before, after };
+}
+
+// Opens every menu and popup in the report with all fixes together, and counts
+// which of their problems are gone.
+async function recheckStates(page, session, report, jobs, results) {
+  const recheck = { solved: 0, remaining: 0, untested: 0 };
+  const isReported = (finding, seen) => (finding.check ? seen.isFailing
+    : seen.allFindings.some(item => item.ruleId === finding.ruleId && item.selector === finding.selector));
+
+  // The findings of one state are checked together.
+  const groups = new Map();
+  for (const finding of listReportFindings(report, jobs.map(job => job.fix))) {
+    const state = getState(report, finding);
+    if (state) groups.set(state, [...(groups.get(state) || []), finding]);
+  }
+  for (const [state, findings] of groups) {
+    try {
+      // What was there before the fixes is often known from testing one of them.
+      const tested = results.find(result => findings.includes(result.finding) && result.outcome.before);
+      let before = tested && tested.outcome.before;
+      if (!before) {
+        await openStateWithFixes(page, session, state, []);
+        before = await recordOpenState(page, findings[0], COLOUR_BEFORE);
+      }
+      await openStateWithFixes(page, session, state, jobs);
+      const after = await recordOpenState(page, findings[0], COLOUR_AFTER);
+      for (const finding of findings) {
+        if (!isReported(finding, before)) recheck.untested++;
+        else if (isReported(finding, after)) recheck.remaining++;
+        else recheck.solved++;
+      }
+    } catch (error) {
+      console.log('WARNING: ' + error.message);
+      recheck.untested += findings.length;
+    }
+  }
+  return recheck;
 }
 
 // ---------------------------------------------------------------------
@@ -512,13 +712,18 @@ async function listReportedProblems(page) {
   return new Set(findings.map(finding => finding.ruleId + ' ' + finding.selector));
 }
 
+// Every finding that the report counts: the one of each fix, and those in sameAs.
+function listReportFindings(report, fixes) {
+  return fixes.flatMap(fix => [fix.id, ...(fix.sameAs || [])]).map(id => report.findings.find(item => item.id === id));
+}
+
 // Counts what happened to every issue in the report after all the changes.
+// Issues inside menus and popups are counted by recheckStates.
 // An issue that was already missing before the changes proves nothing, so it
 // is counted as untested.
 function countRecheck(report, fixes, reportedBefore, reportedAfter) {
   const recheck = { solved: 0, remaining: 0, untested: 0 };
-  for (const id of fixes.flatMap(fix => [fix.id, ...(fix.sameAs || [])])) {
-    const finding = report.findings.find(item => item.id === id);
+  for (const finding of listReportFindings(report, fixes).filter(item => !getState(report, item))) {
     const key = finding.ruleId + ' ' + finding.selector;
     if (!reportedBefore.has(key)) recheck.untested++;
     else if (reportedAfter.has(key)) recheck.remaining++;
@@ -557,7 +762,7 @@ async function main() {
 
     // Open the page the same way as the scanner does, logged in again
     // with the same saved session if the scan used one.
-    const { page } = await openTab(report.session && report.session.name);
+    const { page, session } = await openTab(report.session && report.session.name);
     await page.setViewport(VIEWPORT);
     await page.setBypassCSP(true);
     const { note } = await openAddressInTab(page, report.finalUrl);
@@ -566,11 +771,16 @@ async function main() {
     await page.evaluate('window.applyFixInPage = ' + applyFixInPage.toString());
 
     // Find every element first: a fix can change the position of others.
+    // Problems inside menus and popups come later, each on a fresh page.
     const jobs = [];
+    const stateJobs = [];
     for (const fix of fixes) {
       const finding = report.findings.find(item => item.id === fix.id);
-      jobs.push({ fix, finding, handle: finding.selector ? await page.$(finding.selector) : null });
+      const state = getState(report, finding);
+      if (state) stateJobs.push({ fix, finding, state });
+      else jobs.push({ fix, finding, handle: finding.selector ? await page.$(finding.selector) : null });
     }
+    const printResult = ({ fix, finding, outcome }) => console.log('Finding ' + fix.id + ' (' + finding.ruleId + '): ' + outcome.status + '. ' + outcome.detail);
 
     // The entire page before any fix, with a frame around each problem.
     await loadLatePictures(page);
@@ -590,24 +800,36 @@ async function main() {
         outcome = { status: 'NOT TESTED', detail: error.message };
       }
       results.push({ fix, finding, outcome });
-      console.log('Finding ' + fix.id + ' (' + finding.ruleId + '): ' + outcome.status + '. ' + outcome.detail);
+      printResult(results[results.length - 1]);
     }
 
     // CSS works for the whole page, so it also belongs in the "After" picture
-    // when its own element was not found and the fix could not be tested.
-    for (const { fix, finding } of jobs.filter(job => job.finding.selector && !job.handle && job.fix.css)) {
+    // when its own element was not found, or is inside a closed menu or popup.
+    for (const { fix, finding } of [...jobs.filter(job => job.finding.selector && !job.handle), ...stateJobs].filter(job => job.fix.css)) {
       await page.addStyleTag({ content: fix.css }).catch(error => console.log('WARNING: the CSS for finding ' + finding.id + ' was not added (' + error.message + ').'));
     }
     // All changes are on the page now: check every issue of the report again.
     const recheck = countRecheck(report, fixes, reportedBefore, await listReportedProblems(page));
-    console.log('All fixes together: ' + recheck.solved + ' issues gone, ' + recheck.remaining + ' still reported, ' + recheck.untested + ' could not be tested.');
-
     const fixedElements = results.filter(({ outcome }) => outcome.status === 'WORKS' && outcome.fixedElement).map(({ outcome }) => outcome.fixedElement);
     await loadLatePictures(page); // so Chrome has drawn the whole page again
     wholePage.after = await takeWholePagePicture(page, fixedElements, COLOUR_AFTER);
 
+    // Now the problems inside menus and popups. The page above is not needed anymore.
+    for (const { fix, finding, state } of stateJobs) {
+      const outcome = await tryStateFix(page, session, state, fix, finding).catch(error => ({ status: 'NOT TESTED', detail: error.message }));
+      results.push({ fix, finding, outcome, stateLabel: state.label });
+      printResult(results[results.length - 1]);
+    }
+    if (report.states || report.flow) {
+      const statesRecheck = await recheckStates(page, session, report, [...jobs, ...stateJobs], results);
+      for (const key of Object.keys(recheck)) recheck[key] += statesRecheck[key];
+    }
+    console.log('All fixes together: ' + recheck.solved + ' issues gone, ' + recheck.remaining + ' still reported, ' + recheck.untested + ' could not be tested.');
+
     // One report per scan: trying improved fixes replaces the earlier report.
     const reportPath = path.join(folder, 'fix-report.html');
+    // With only problems inside menus and popups, both pictures of the page would be the same.
+    if (jobs.length === 0) Object.assign(wholePage, { before: null, after: null });
     const html = renderReportPage(report, results, wholePage, recheck);
     fs.writeFileSync(reportPath, html);
     const pdfPath = path.join(folder, 'fix-report.pdf');

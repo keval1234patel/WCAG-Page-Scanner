@@ -20,6 +20,12 @@ defects on a web page. Your job is to decide which ones are real, using evidence
 2. Examine findings from every group:
    `node src/inspect.js look <scan> <id> <id> ...` (at most 12 ids at a time)
    Group of 3 or fewer: examine all. Larger group: examine at least 3, spread across the group.
+   Some findings exist only after a menu or popup is opened ("only after opening" in the list).
+   `look` opens it first. For a "keyboard check" it does the check again and says whether it
+   still fails, and which element has the focus. Judge that against the WCAG rule itself: the
+   check was written by a person and can ask for more than WCAG does.
+   If `show` says that some ids are the same as in an earlier scan, Read the `review.md` of that
+   scan and copy its verdicts for those ids. Do not examine them again.
 3. Open the saved pictures with Read when the answer depends on how something looks,
    such as contrast or focus.
 4. If you suspect the scanner is wrong, read that check in `src/browser-checks.js` to find out why.

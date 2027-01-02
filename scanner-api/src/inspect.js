@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const { scanPage, closeBrowser, openTab, openAddressInTab, VIEWPORT } = require('./scanner');
 const { saveScan, loadScan, listScans } = require('./scan-store');
+const { getState, openState, passesCheck } = require('./states');
 
 // Most findings examined in one go, so one command stays quick.
 const MAX_FINDINGS_PER_LOOK = 12;
@@ -50,7 +51,7 @@ function printFindings(scanNumber) {
   const groups = new Map();
   for (const finding of report.findings) {
     const pattern = finding.message.replace(/"[^"]*"/g, '"…"').replace(/\d+(\.\d+)?/g, 'N');
-    const key = finding.type + '|' + finding.ruleId + '|' + pattern;
+    const key = [finding.type, finding.ruleId, finding.stateStep, pattern].join('|');
     if (!groups.has(key)) groups.set(key, { example: finding, ids: [] });
     groups.get(key).ids.push(finding.id);
   }
@@ -60,12 +61,20 @@ function printFindings(scanNumber) {
   for (const { example, ids } of groups.values()) {
     console.log('\n' + example.type.toUpperCase() + ' ' + example.ruleId + ' ' + example.rule.name);
     console.log('  ids: ' + ids.join(', '));
+    const state = getState(report, example);
+    if (state) console.log('  only after opening: ' + (state.label || 'see the message') + (example.check ? ' (keyboard check)' : ''));
     console.log('  example: ' + example.message);
   }
   for (const check of report.checksRun.filter(item => item.status === 'failed')) {
     console.log('CHECK FAILED: ' + check.label + ' - ' + check.error);
   }
   for (const note of report.notes) console.log('NOTE: ' + note);
+  if (report.combinedFrom) {
+    const { scanNumber: baseNumber, lastId, flowName } = report.combinedFrom;
+    if (lastId > 0) console.log('NOTE: findings 1 to ' + lastId + ' are the same as in scan ' + baseNumber + ', with the same ids. If that scan has a review.md or ' +
+      'fixes.json, they are still right for these ids: ' + loadScan(baseNumber).folder);
+    console.log('NOTE: findings from id ' + (lastId + 1) + ' come from the flow "' + flowName + '": menus, popups and keyboard checks.');
+  }
 }
 
 // Runs inside the page: reads the facts about one element.
@@ -125,9 +134,13 @@ async function getPictureArea(handle) {
 // Takes pictures without and with keyboard focus, and compares them.
 // Two pictures are taken without focus: if those already differ, something
 // is moving (video, carousel) and the comparison cannot be trusted.
-async function comparePictures(page, handle, findingId, picturesFolder) {
-  await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  await page.evaluate(() => document.activeElement && document.activeElement.blur());
+// isOpenState = a menu or popup is open. Then nothing is scrolled or unfocused
+// first, because that can close it.
+async function comparePictures(page, handle, findingId, picturesFolder, isOpenState) {
+  if (!isOpenState) {
+    await handle.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+  }
   await new Promise(resolve => setTimeout(resolve, FOCUS_SETTLE_MS));
   const clip = await getPictureArea(handle);
   if (!clip) return { picture: 'none: the element takes up no space' };
@@ -150,6 +163,17 @@ async function comparePictures(page, handle, findingId, picturesFolder) {
   return { picture: normalFile, focusedPicture: focusedFile, focus };
 }
 
+// Does a failed keyboard check again and prints what happens: whether it still
+// fails, and which element has the keyboard focus.
+async function examineCheck(page, finding, picturesFolder) {
+  const passed = await passesCheck(page, finding);
+  const picture = path.join(picturesFolder, 'finding-' + finding.id + '-screen.png');
+  await page.screenshot({ path: picture });
+  const focused = await page.evaluate(() => document.activeElement && document.activeElement.outerHTML.slice(0, 300));
+  const html = await page.$eval(finding.check.selector, element => element.outerHTML.slice(0, 1200)).catch(() => 'not on the page');
+  console.log(JSON.stringify({ check: finding.check, resultNow: passed ? 'PASSES now' : 'STILL FAILS', elementWithFocus: focused, html, picture }, null, 1));
+}
+
 // Opens the scanned page again and prints the evidence for each finding.
 async function runLook(scanNumber, ids) {
   const { report, folder } = loadScan(scanNumber);
@@ -157,27 +181,42 @@ async function runLook(scanNumber, ids) {
   fs.mkdirSync(picturesFolder, { recursive: true });
   console.log('Scan ' + report.scanNumber + ' | Page: ' + report.finalUrl + ' (scanned ' + report.scannedAt + ')');
   // Logged in again with the same saved session as the scan, if it used one.
-  const { page } = await openTab(report.session && report.session.name);
+  const { page, session } = await openTab(report.session && report.session.name);
   if (report.session) console.log('Using saved session "' + report.session.name + '"');
   await page.setViewport(VIEWPORT);
-  const { note } = await openAddressInTab(page, report.finalUrl);
-  if (note) console.log('NOTE: ' + note);
-  await page.keyboard.press('Tab'); // keyboard mode, the same as the scanner
+  // Opens the page with everything closed.
+  const openPage = async () => {
+    const { note } = await openAddressInTab(page, report.finalUrl);
+    if (note) console.log('NOTE: ' + note);
+    await page.keyboard.press('Tab'); // keyboard mode, the same as the scanner
+  };
+  let isPlainPage = false; // true while the page is open with everything closed
 
   for (const id of ids) {
     const finding = report.findings.find(item => item.id === id);
     console.log('\n===== Finding ' + id + ' =====');
     if (!finding) { console.log('No finding with this id.'); continue; }
     console.log(finding.type + ' ' + finding.ruleId + ': ' + finding.message);
+    const state = getState(report, finding);
     if (!finding.selector) { console.log('This finding is about the whole page, not one element.'); continue; }
     try {
+      if (state) {
+        // Every finding gets a fresh page: looking at one can close the menu.
+        console.log('Opening first: ' + (state.label || 'the steps of the flow'));
+        isPlainPage = false;
+        await openState(page, state, session);
+        if (finding.check) { await examineCheck(page, finding, picturesFolder); continue; }
+      } else if (!isPlainPage) {
+        await openPage();
+        isPlainPage = true;
+      }
       const handle = await page.$(finding.selector);
       if (!handle) { console.log('NOT FOUND: the page changed since the scan. Selector: ' + finding.selector); continue; }
       const facts = await handle.evaluate(readElementFacts);
       // What a screen reader is told: role, name and state.
       const accessibility = await page.accessibility.snapshot({ root: handle, interestingOnly: false });
       const { role, name, description } = accessibility || {};
-      const pictures = await comparePictures(page, handle, id, picturesFolder);
+      const pictures = await comparePictures(page, handle, id, picturesFolder, Boolean(state));
       // The page may have changed, so show the scanned HTML for comparison.
       console.log(JSON.stringify({ scannedHtml: finding.snippet, ...facts, screenReader: { role, name, description }, ...pictures }, null, 1));
     } catch (error) {

@@ -38,6 +38,8 @@ const SEVERITIES = [
 // listed here or in getSeverity() are "medium".
 const SEVERITY_BY_RULE = {
   '1.4.4': 'major', // zoom is blocked
+  '2.1.1': 'major', // something does not work with the keyboard
+  '2.1.2': 'major', // keyboard users cannot get out of a part
   '2.4.7': 'major', // keyboard users cannot see where they are
   '3.3.8': 'major', // pasting a password is blocked
   '4.1.2': 'major', // screen readers cannot say what a control is
@@ -52,7 +54,11 @@ const KIND_BY_RULE = {
   '1.3.5': 'Forms hard to fill in',
   '1.4.3': 'Text hard to read',
   '1.4.4': 'Zoom is blocked',
+  '1.4.13': 'Hard to use with a keyboard',
+  '2.1.1': 'Hard to use with a keyboard',
+  '2.1.2': 'Hard to use with a keyboard',
   '2.4.2': 'Page title or language',
+  '2.4.3': 'Hard to use with a keyboard',
   '2.4.4': 'Missing or unclear names',
   '2.4.7': 'Keyboard position not visible',
   '2.5.3': 'Missing or unclear names',
@@ -85,6 +91,9 @@ const PLAIN_CHECK_NAMES = {
 
 // How many problems the manager page lists under "Fix these first".
 const TOP_PROBLEMS_SHOWN = 5;
+
+// With more problems than this, the manager page has no room for tall pictures.
+const MAX_PROBLEMS_FOR_TALL_EXAMPLE = 3;
 
 // How much work a fix is. The words differ from the levels on purpose, so
 // nobody mixes them up. fix-advisor picks one of these keys for each fix.
@@ -183,6 +192,7 @@ function renderPicture(picture, label, title) {
 // Who notices a change that cannot be seen in the pictures. The purpose of
 // a form field (1.3.5) is read by browsers too, not only by screen readers.
 function describeInvisibleChange(ruleId) {
+  if (KIND_BY_RULE[ruleId] === 'Hard to use with a keyboard') return 'The difference is for people who use a keyboard.';
   return ruleId === '1.3.5'
     ? 'The difference is for browsers and assistive tools: they no longer have to guess what the box is for.'
     : 'The difference is for people who use a screen reader.';
@@ -251,7 +261,7 @@ function renderExpectedResult(recheck) {
   if (!recheck) return '';
   const total = recheck.solved + recheck.remaining + recheck.untested;
   return '<h2>What do you get?</h2><p>We made all the suggested changes together on a copy of the page and checked it again. <strong>' +
-    recheck.solved + ' of the ' + countOf(total, 'issue') + ' were gone.</strong>' +
+    recheck.solved + ' of the ' + countOf(total, 'issue') + (total === 1 ? ' was' : ' were') + ' gone.</strong>' +
     (recheck.remaining ? ' ' + recheck.remaining + ' still needed more work.' : '') +
     (recheck.untested ? ' ' + recheck.untested + ' could not be tested, because that part of the page keeps changing.' : '') + '</p>';
 }
@@ -276,8 +286,11 @@ function renderExample(problems) {
   const example = problems.find(({ outcome: { status, before, after } }) => status === 'WORKS' &&
     before && before.picture && after.picture && !before.picture.plain.equals(after.picture.plain));
   if (!example) return ''; // for example only screen reader problems
-  const { fix, outcome } = example;
-  return '<h2>One example: before and after</h2><div class="two example">' +
+  const { fix, finding, outcome } = example;
+  // A keyboard problem needs the whole picture: the popup and where the focus is.
+  // There is room for it when the list of problems above is short.
+  const isTall = Boolean(finding.check) && problems.length <= MAX_PROBLEMS_FOR_TALL_EXAMPLE;
+  return '<h2>One example: before and after</h2><div class="two example' + (isTall ? ' tall' : '') + '">' +
     renderPicture(outcome.before.picture, 'Before', fix.problem) + renderPicture(outcome.after.picture, 'After', fix.problem) + '</div>';
 }
 
@@ -335,7 +348,7 @@ function renderManagerSummary(problems, recheck, isAlone) {
     '<div class="two"><div>' + renderKindsChart(problems) + '</div><div>' + renderEffortTotals(problems) + '</div></div>' +
     renderExample(problems) +
     '<div class="two"><div>' + renderExpectedResult(recheck) + '</div><div>' +
-    '<h2>Next steps</h2><ol><li>Decide which problems to fix. We advise all the Major ones first.</li>' +
+    '<h2>Next steps</h2><ol><li>Decide which problems to fix. ' + (problems.some(({ severity }) => severity === 'major') ? 'We advise all the Major ones first.' : 'Start at the top of the list.') + '</li>' +
     '<li>' + (isAlone ? 'Give the full report to your developer. It has the exact changes.' : 'Give this report to your developer. The next pages have the exact changes.') + '</li>' +
     '<li>Check the page again after the changes.</li></ol></div></div>' +
     (isAlone ? '<p class="muted">This report covers one page. It is not a full audit or a legal statement of compliance.</p>' : '') +
@@ -366,20 +379,23 @@ function renderScope(report, problems) {
     '<li>The levels Major, Medium and Minor are our advice on what to fix first. They are not part of WCAG.</li></ul>';
 }
 
-// The full section for one problem.
-function renderProblem({ fix, finding, outcome, severity, levels, places }, index) {
+// The full section for one problem. stateLabel says which menu or popup must be
+// open to see it, for example "Language popup open".
+function renderProblem({ fix, finding, outcome, severity, levels, places, stateLabel }, index) {
   const { before, after } = outcome;
   const spoken = before && before.announcement && before.announcement !== after.announcement
     ? '<p><strong>A screen reader says now:</strong> ' + escapeHtml(before.announcement) + '<br><strong>After the change:</strong> ' + escapeHtml(after.announcement) + '</p>' : '';
   const newHtml = fix.attributes || fix.fixedHtml ? (after && after.html) || fix.fixedHtml || '' : '';
   return '<section class="problem"><h2>' + (index + 1) + '. ' + escapeHtml(fix.problem) + '</h2>' +
     '<p>' + renderSeverity(severity) + ' ' + countOf(places, 'issue') + (describeLevels(levels) ? ' (' + describeLevels(levels) + ')' : '') + ' · WCAG ' + escapeHtml(finding.ruleId + ' ' + finding.rule.name) + '</p>' +
+    (stateLabel ? '<p><strong>Where:</strong> ' + escapeHtml(stateLabel) + '</p>' : '') +
     '<p><strong>Why it matters:</strong> ' + escapeHtml(fix.why) + '</p>' +
     renderPictures(outcome, fix.problem, finding.ruleId) +
     (places > 1 ? '<p class="muted">This problem is in ' + places + ' places on the page. One of them is shown here.</p>' : '') + spoken +
     renderCode('HTML now', shortenHtml(before ? before.html : finding.snippet)) +
     renderCode('HTML after the change', shortenHtml(newHtml)) +
     renderCode('CSS to add', fix.css) + // never shortened: it is meant to be copied
+    renderCode('JavaScript to add', fix.script) +
     '<p><strong>Test result:</strong> ' + describeTest(outcome.status) + '</p>' +
     (fix.check ? '<p class="check"><strong>Please check:</strong> ' + escapeHtml(fix.check) + '</p>' : '') + '</section>';
 }
@@ -417,6 +433,14 @@ function renderReportPage(report, results, wholePage, recheck, managerOnly = fal
     (managerOnly ? '' : renderDeveloperPages(report, problems, wholePage)));
 }
 
+// Says whether parts that open after a click were checked, and which ones.
+function describeOpenedParts(report) {
+  const labels = (report.states || []).map(state => state.label).filter(Boolean);
+  return labels.length === 0
+    ? 'We checked the page as it looks when it opens. Parts that open after a click, such as closed sections and menus, were not checked.'
+    : 'We checked the page as it looks when it opens, and these parts: ' + [...new Set(labels)].join(', ') + '. Other parts that open after a click were not checked.';
+}
+
 // Builds the one-page report for a page without confirmed problems.
 // picture = JPEG of the top of the page, or null.
 function renderNoProblemsPage(report, picture) {
@@ -432,7 +456,7 @@ function renderNoProblemsPage(report, picture) {
     '<h2>Good to know</h2><ul>' +
     (failed.length ? '<li><strong>Not checked, because of a technical problem:</strong> ' + failed.map(nameOf).join(', ') + '.</li>' : '') +
     (undecided ? '<li>' + countOf(undecided, 'item') + ' could still need a check by a person, for example text on top of a picture.</li>' : '') +
-    '<li>We checked the page as it looks when it opens. Parts that open after a click, such as closed sections and menus, were not checked.</li>' +
+    '<li>' + escapeHtml(describeOpenedParts(report)) + '</li>' +
     (report.notes || []).map(note => '<li>' + escapeHtml(note) + '</li>').join('') +
     '<li>The areas above are only a part of ' + escapeHtml(report.standard) + ' level ' + escapeHtml(report.targetLevel) + '. This is not a full audit or a legal statement of compliance.</li></ul>' +
     '<h2>Next steps</h2><ol><li>Check your other important pages, such as contact, login and payment.</li><li>Check this page again after larger changes.</li></ol>' +
@@ -511,10 +535,12 @@ function renderPage(report, content) {
     figure, pre, .check, tr, .count, .row { break-inside: avoid; }
     .all-issues, .problems, .whole-page { break-before: page; }
     .whole-page img { width: 95%; } /* leaves room for the text above the first picture */
+    .problem img { max-width: 95%; } /* a picture of the whole screen would stick out on the right */
     /* The manager summary must fit on one page */
     h1 { font-size: 1.6rem; margin-bottom: .25rem; } main.container { padding-top: 0 !important; }
     .manager { font-size: 13px; line-height: 1.3; zoom: .94; } .manager .wide { width: 67%; }
     .example img { height: 100px; object-fit: cover; }
+    .example.tall img { height: auto; }
     .manager h2 { font-size: 1.1rem; margin: .8rem 0 .3rem; } .manager th, .manager td { padding: 4px 8px; }
     .manager p, .manager ul, .manager ol { margin-bottom: .3rem; } .manager .counts { margin: .7rem 0; }
     /* Sent alone it has an extra note, so it needs a little more room */

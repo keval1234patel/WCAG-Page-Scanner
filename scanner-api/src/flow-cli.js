@@ -5,10 +5,14 @@
 //   npm run flow -- demo-menu-dialog                   a flow in flows/
 //   npm run flow -- path/to/my-flow.json               a flow file anywhere
 //   npm run flow -- main-menu --session myapp          with another saved login
+//   npm run flow -- main-menu --add-to 3               also add the results to scan 3 of the
+//                                                      same page, as one new scan for the report
 //   npm run flow -- --list                             list the flows
 // =====================================================================
 const { loadFlow, listFlows, runFlow, STEP_RULES } = require('./flows');
 const { closeBrowser } = require('./scanner');
+const { loadScan } = require('./scan-store');
+const { addFlowToScan } = require('./states');
 
 // Prints one line per finished step.
 function printStepLine(run, step) {
@@ -50,11 +54,15 @@ async function main() {
     return;
   }
 
-  const sessionIndex = args.indexOf('--session');
-  const session = sessionIndex >= 0 ? args[sessionIndex + 1] : undefined;
-  const target = args.find((arg, index) => !arg.startsWith('--') && !(sessionIndex >= 0 && index === sessionIndex + 1));
-  if (!target || (sessionIndex >= 0 && (!session || session.startsWith('--')))) {
-    console.log('Usage: npm run flow -- <flow name | file.json> [--session <name>]\n       npm run flow -- --list');
+  // Options that are followed by a value. An option without its value is a mistake.
+  const OPTIONS_WITH_VALUE = ['--session', '--add-to'];
+  const readOption = name => (args.includes(name) ? args[args.indexOf(name) + 1] || '' : undefined);
+  const session = readOption('--session');
+  const addToScan = readOption('--add-to');
+  const target = args.find((arg, index) => !arg.startsWith('--') && !OPTIONS_WITH_VALUE.includes(args[index - 1]));
+  const isMissingValue = [session, addToScan].some(value => value !== undefined && (!value || value.startsWith('--')));
+  if (!target || isMissingValue) {
+    console.log('Usage: npm run flow -- <flow name | file.json> [--session <name>] [--add-to <scan number>]\n       npm run flow -- --list');
     console.log('Step actions: ' + Object.keys(STEP_RULES).join(', '));
     process.exitCode = 1;
     return;
@@ -62,9 +70,16 @@ async function main() {
 
   try {
     const flow = loadFlow(target, { allowPath: true });
+    if (addToScan) loadScan(addToScan); // a wrong number must stop us before the long part
     console.log('Flow "' + flow.name + '": ' + flow.steps.length + ' steps from ' + flow.startUrl + '\n');
     const run = await runFlow(flow, { session, onProgress: (live, step) => step && printStepLine(live, step) });
     printSummary(run);
+    if (addToScan) {
+      const combined = addFlowToScan(addToScan, run);
+      const addedCount = combined.findings.length - combined.combinedFrom.lastId;
+      console.log('\nAdded to scan ' + addToScan + ' as new scan ' + combined.scanNumber + ': ' + addedCount + ' extra findings from menus and popups, ' +
+        combined.findings.length + ' in total. Use scan ' + combined.scanNumber + ' with the agents.');
+    }
     if (run.status !== 'done') process.exitCode = 1;
   } catch (error) {
     // Bad flow file, unknown session, or no browser found.

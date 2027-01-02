@@ -125,6 +125,22 @@ npm run flow -- main-menu --session myapp     # with a saved login
 npm run flow -- --list
 ```
 
+### One report for the page and its menus
+
+```bash
+npm run flow -- main-menu --add-to 3          # scan 3 = the normal scan of the same page
+```
+
+This makes one new scan with everything: the findings of scan 3 (with the same ids), the problems inside the menus and
+popups, and the failed keyboard checks. Use the new scan number with the agents. They and the report repeat the steps of
+the flow, so they see the open menu too. Good to know:
+
+- A `goto` to the start page means a fresh start: the steps before it are not repeated.
+- Steps are repeated several times, so do not use `--add-to` with a flow that sends forms or changes data.
+- Give a scan step and its expect steps the same selector (`scope` and `selector`). Then the report can say where
+  the problem is, with the label of the scan step.
+- A failed check without a WCAG rule (`ruleId`) is only a note, not a finding.
+
 In the UI, flows are listed in the **User flows** card with a **Run** button. **View** opens each scanned state.
 
 A flow is a JSON file. Copy [flows/demo-menu-dialog.json](scanner-api/flows/demo-menu-dialog.json) to start:

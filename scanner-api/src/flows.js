@@ -41,6 +41,9 @@ const { saveScan, RESULTS_FOLDER } = require('./scan-store');
 const FLOWS_FOLDER = process.env.SCAN_FLOWS_FOLDER || path.join(__dirname, '..', 'flows');
 const FLOW_RUNS_FOLDER = path.join(RESULTS_FOLDER, '_flows');
 
+// Longest piece of HTML saved with a failed check.
+const MAX_SNIPPET_LENGTH = 300;
+
 // Flow names: letters, digits and dashes (also used as file names).
 const FLOW_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,59}$/i;
 
@@ -210,6 +213,17 @@ async function openAddress(page, url, context) {
   context.loadNote = note;
 }
 
+// The steps before step number stepNumber that are needed to get there again.
+// Going to the start page again is a fresh start, so everything before it can
+// go. Scans and checks only look, so they can go too. But a menu that was seen
+// open must be open again, so a passed "expectVisible" becomes a "waitFor".
+function getReplaySteps(flow, run, stepNumber) {
+  const steps = flow.steps.slice(0, stepNumber - 1).map((step, index) => (
+    step.action === 'expectVisible' && run.steps[index].passed ? { action: 'waitFor', selector: step.selector } : step));
+  const freshStart = steps.findLastIndex(step => step.action === 'goto' && new URL(step.url, flow.startUrl).href === new URL(flow.startUrl).href);
+  return steps.slice(freshStart + 1).filter(step => step.action !== 'scan' && !step.action.startsWith('expect'));
+}
+
 // Checks the page as it is now and saves the result as a normal scan.
 // With a scope, only findings inside that element are kept.
 async function scanCurrentState(page, step, context) {
@@ -253,7 +267,12 @@ async function scanCurrentState(page, step, context) {
     targetLevel: 'AA',
     session: context.session ? { name: context.session.name, savedAt: context.session.savedAt } : null,
     // Which flow and step this state comes from, so it can be found again.
-    flow: { name: context.flow.name, flowRunId: context.run.flowRunId, step: context.stepNumber, label: step.label, scope: step.scope || null },
+    // The steps before it are kept too, so states.js can open the same state again.
+    flow: {
+      name: context.flow.name, flowRunId: context.run.flowRunId, step: context.stepNumber, label: step.label, scope: step.scope || null,
+      startUrl: context.flow.startUrl,
+      steps: getReplaySteps(context.flow, context.run, context.stepNumber)
+    },
     summary: summariseFindings(findings),
     checksRun: pageResult.checksRun,
     notes,
@@ -319,14 +338,14 @@ async function doStep(page, step, context) {
         const container = document.querySelector(selector);
         return !!container && !!document.activeElement && container.contains(document.activeElement);
       }, step.selector);
-      return recordCheck(context, step, passed, '2.4.3',
+      return recordCheck(page, context, step, passed, '2.4.3',
         'Keyboard focus should be inside ' + step.selector + ' (for a dialog: move focus into it when it opens).');
     }
     case 'expectVisible':
     case 'expectHidden': {
       const shown = await page.$eval(step.selector, isShownInPage).catch(() => false); // missing element = not shown
       const wantShown = step.action === 'expectVisible';
-      return recordCheck(context, step, shown === wantShown, null,
+      return recordCheck(page, context, step, shown === wantShown, null,
         step.selector + ' should be ' + (wantShown ? 'visible' : 'hidden') + ' at this point.');
     }
     default:
@@ -336,14 +355,17 @@ async function doStep(page, step, context) {
 
 // Records the result of an expect step. A failed expectation does not
 // stop the flow: it is a finding about the page, not a broken script.
-function recordCheck(context, step, passed, defaultRuleId, defaultMessage) {
+async function recordCheck(page, context, step, passed, defaultRuleId, defaultMessage) {
   const check = {
     step: context.stepNumber,
     action: step.action,
     selector: step.selector,
     ruleId: step.ruleId || defaultRuleId,
     message: step.message || defaultMessage,
-    passed
+    passed,
+    // Where it was and what the element looked like, for the report.
+    pageUrl: page.url(),
+    snippet: await page.$eval(step.selector, (element, length) => element.outerHTML.slice(0, length), MAX_SNIPPET_LENGTH).catch(() => '')
   };
   context.run.checks.push(check);
   return { passed };
@@ -368,6 +390,7 @@ async function runFlow(flow, options = {}) {
     description: flow.description || '',
     startUrl: flow.startUrl,
     session: session ? session.name : null,
+    flow,                         // the steps as they were, because the file can change later
     startedAt: new Date().toISOString(),
     finishedAt: null,
     status: 'running',            // running → done | failed
@@ -444,5 +467,5 @@ function describeStepError(error, step) {
 }
 
 module.exports = {
-  FLOWS_FOLDER, STEP_RULES, validateFlow, loadFlow, listFlows, runFlow, loadFlowRun, FLOW_NAME_PATTERN
+  FLOWS_FOLDER, STEP_RULES, validateFlow, loadFlow, listFlows, runFlow, loadFlowRun, doStep, getReplaySteps, FLOW_NAME_PATTERN
 };

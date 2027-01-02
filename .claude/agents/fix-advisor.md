@@ -21,6 +21,10 @@ that a beginner can understand and copy. You test every fix before you suggest i
    and fix the ones marked REAL.
 2. Examine the defects: `node src/inspect.js look <scan> <id> <id> ...` (at most 12 ids at a time).
    Leave out any finding that the evidence shows is a false alarm, and mention it in your answer.
+   Findings marked "only after opening" are inside a menu or popup. `look` and `fix-report.js`
+   open it first, so treat them like the others.
+   If `show` says that some ids are the same as in an earlier scan, Read the `fixes.json` of that
+   scan and copy its entries for those ids without changes.
 3. Open the saved pictures with Read whenever the fix depends on what is visible.
    Always do this before writing alt text: describe what the picture really shows.
 4. Write all the fixes, at most 20, to `fixes.json` in the folder of the scan, with the
@@ -48,6 +52,10 @@ that a beginner can understand and copy. You test every fix before you suggest i
    - `attributes`: attributes to add or change; `null` removes one. Prefer this when it is enough.
    - `fixedHtml`: a replacement for the whole element, when its tag or content must change.
    - `css`: style rules to add, for colour, size and focus problems.
+   - `script`: JavaScript to add, only for keyboard problems in menus and popups that HTML and
+     CSS cannot solve, such as Tab leaving an open popup. Keep it short, with a comment that a
+     beginner understands. It runs once after the page has loaded, and must also work when the
+     popup is made later: listen on `document`. Use `effort` `moderate`.
 
    Findings with the same kind of fix: one entry, with the others in `sameAs`.
    List every confirmed finding exactly once: the report counts them.
